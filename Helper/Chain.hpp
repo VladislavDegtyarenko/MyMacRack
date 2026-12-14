@@ -36,6 +36,7 @@ class Chain {
     double rate = 0;
     uint64_t revision = 0;
     NSArray *configuration = @[];
+    bool automatic = false;
 
     /** Keep the command thread responsible for lifecycle, never block the device thread. */
     void stop() {
@@ -78,6 +79,10 @@ class Chain {
                 }
 
                 for (auto &slot : slots) {
+                    if (!slot->plugin) {
+                        continue;
+                    }
+
                     if (!slot->plugin->render(dry, wet, request->frames)) {
                         renderFailed.store(true);
                         break;
@@ -107,10 +112,25 @@ public:
     explicit Chain(tonebar::Transport *transport) : link(transport) {}
     ~Chain() { stop(); }
 
+    /** Report unavailable slots by instance, even when two effects share a name. */
+    NSArray *unavailable() {
+        NSMutableArray *ids = [NSMutableArray array];
+        for (auto &slot : slots) {
+            if (!slot->plugin) {
+                [ids addObject:slot->id];
+            }
+        }
+        return ids;
+    }
+
     /** Capture native state on the plug-in main thread, never the render worker. */
     NSDictionary *snapshot() {
         NSMutableDictionary *states = [NSMutableDictionary dictionary];
         for (auto &slot : slots) {
+            if (!slot->plugin) {
+                continue;
+            }
+
             NSData *data = slot->plugin->save();
             if (data) {
                 states[slot->id] = [data base64EncodedStringWithOptions:0];
@@ -133,13 +153,15 @@ public:
         }
 
         stop();
+        automatic = [command[@"automatic"] boolValue];
+        NSString *blocked = nil;
         std::vector<std::shared_ptr<Slot>> next;
         std::vector<unsigned> latencies;
         for (NSDictionary *item in items) {
             std::shared_ptr<Slot> slot;
             NSData *state = nil;
             for (auto &old : slots) {
-                if (old && [old->id isEqual:item[@"id"]]) {
+                if (old->plugin && [old->id isEqual:item[@"id"]]) {
                     if (rate == hz) {
                         slot = old;
                     } else {
@@ -154,20 +176,25 @@ public:
                 slot->id = item[@"id"];
                 if (!state && item[@"state"]) {
                     state = [[NSData alloc] initWithBase64EncodedString:item[@"state"] options:0];
-                    if (!state) {
-                        return @"Invalid saved plug-in state.";
-                    }
                 }
 
-                slot->plugin = instantiate(item[@"plugin"], hz);
-                if (!slot->plugin || (state && !slot->plugin->restore(state))) {
-                    return [NSString stringWithFormat:@"Cannot load %@. Remove it to resume audio.", item[@"plugin"][@"name"]];
+                if (!item[@"state"] || state) {
+                    slot->plugin = instantiate(item[@"plugin"], hz);
+                }
+                if (slot->plugin && state && !slot->plugin->restore(state)) {
+                    slot->plugin.reset();
                 }
             }
 
-            unsigned latency = slot->plugin->latency();
+            unsigned latency = slot->plugin ? slot->plugin->latency() : 0;
             if (latency > hz * 4) {
-                return @"Unsupported plug-in latency.";
+                slot = std::make_shared<Slot>();
+                slot->id = item[@"id"];
+                latency = 0;
+            }
+
+            if (!slot->plugin && !automatic && ![item[@"bypass"] boolValue] && !blocked) {
+                blocked = [NSString stringWithFormat:@"Cannot load %@.", item[@"plugin"][@"name"]];
             }
             latencies.push_back(latency);
             next.push_back(std::move(slot));
@@ -182,6 +209,10 @@ public:
         rate = hz;
         revision = nextRevision;
         renderFailed = false;
+        if (blocked) {
+            return blocked;
+        }
+
         running = true;
         worker = std::thread([this] { work(); });
         return nil;
@@ -190,6 +221,10 @@ public:
     NSString *open(NSDictionary *command) {
         for (auto &slot : slots) {
             if (slot && [slot->id isEqual:command[@"open"]]) {
+                if (!slot->plugin) {
+                    return nil;
+                }
+
                 if (!slot->open(command[@"name"])) {
                     return [NSString stringWithFormat:@"%@ did not provide a usable editor. The effect stays in the chain.",
                             command[@"name"]];
@@ -210,11 +245,15 @@ public:
         }
 
         for (auto &slot : slots) {
+            if (!slot->plugin) {
+                continue;
+            }
+
             slot->plugin->idle();
             unsigned latency = slot->plugin->latency();
             if (latency != slot->mix.latency()) {
                 stop();
-                return configure(@{@"rate":@(rate), @"revision":@(revision), @"effects":configuration});
+                return configure(@{@"rate":@(rate), @"revision":@(revision), @"effects":configuration, @"automatic":@(automatic)});
             }
         }
         return nil;

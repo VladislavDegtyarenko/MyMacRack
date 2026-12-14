@@ -55,6 +55,8 @@ struct Bridge {
     bool primed = false;
     tonebar::Transport *link = nullptr;
     uint64_t sequence = 0;
+    uint64_t audibleRoute = 0;
+    uint32_t device = 0;
     double rate = 0;
     float gain = 1;
     std::atomic<bool> fading{false};
@@ -70,6 +72,11 @@ struct Bridge {
         resetPending.store(false);
     }
 };
+
+/** Set the physical destination while its callback is stopped. */
+void bridgeDevice(Bridge *bridge, uint32_t device) {
+    bridge->device = device;
+}
 
 void bridgeConnect(Bridge *bridge, void *memory) {
     bridge->link = static_cast<tonebar::Transport *>(memory);
@@ -277,10 +284,23 @@ OSStatus bridgeRender(void *context, AudioUnitRenderActionFlags *, const AudioTi
     }
 
     if (bridge.link) {
-        bridge.link->exchange(destination, frames, bridge.rate, bridge.sequence++);
+        auto route = bridge.link->route.load();
+        if (!bridge.device || bridge.link->approvedOutput.load() != bridge.device) {
+            memset(destination, 0, frames * sizeof(Stereo));
+            bridge.gain = 0;
+        } else {
+            bool fresh = bridge.link->exchange(destination, frames, bridge.rate, bridge.sequence++);
+            if (bridge.audibleRoute != route) {
+                bridge.gain = 0;
+                if (fresh) {
+                    bridge.audibleRoute = route;
+                }
+            }
+        }
     }
 
-    float gainStep = (bridge.fading.load() ? -1 : 1) / (bridge.rate * 0.005);
+    bool waiting = bridge.link && bridge.audibleRoute != bridge.link->route.load();
+    float gainStep = waiting ? 0 : (bridge.fading.load() ? -1 : 1) / (bridge.rate * 0.005);
     for (unsigned i = 0; i < frames; ++i) {
         bridge.gain = std::clamp(bridge.gain + gainStep, 0.f, 1.f);
         for (int c = 0; c < 2; ++c) {

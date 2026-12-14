@@ -17,6 +17,8 @@ AURenderCallbackStruct bridgeCallback(Bridge *);
 void *transportCreate(const char *name);
 void transportRelease(void *, const char *name);
 void transportUpdate(void *, uint64_t revision);
+void transportApprove(void *, uint64_t revision, uint32_t device);
+void bridgeDevice(Bridge *, uint32_t device);
 void bridgeConnect(Bridge *, void *);
 void bridgeFadeOut(Bridge *);
 Bridge *bridgeCreate(void);

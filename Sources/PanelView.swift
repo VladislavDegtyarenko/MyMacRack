@@ -15,7 +15,7 @@ struct PanelView: View {
 
     private var accent: Color { Color.accent(scheme) }
     private var audioNotice: Bool {
-        rack.session != nil && (rack.live.waiting || rack.live.issue != nil || rack.hostFailed || rack.hostIssue != nil || rack.saveIssue != nil || rack.stateIssue != nil)
+        rack.session != nil && (rack.live.waiting || rack.live.issue != nil || rack.hostFailed || rack.failedEffect != nil || rack.hostIssue != nil || rack.saveIssue != nil || rack.stateIssue != nil)
     }
 
     private var hasNotice: Bool { audioNotice || ![.normal, .clipping].contains(rack.scene) }

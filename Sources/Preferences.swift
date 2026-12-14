@@ -24,7 +24,6 @@ struct Preferences: View {
                     Text("Auto Bypass").tag(true)
                 }
             }
-            .disabled(rack.session != nil)
             Section("Appearance") {
                 Picker("Theme", selection: $rack.theme) {
                     ForEach(Theme.allCases, id: \.self) { theme in

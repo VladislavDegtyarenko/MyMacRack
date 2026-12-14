@@ -33,7 +33,7 @@ struct Workspace: Codable, Equatable {
         presets = rack.presets
         copied = rack.copied
         fixed = rack.live.fixed
-        enabled = rack.live.isOn || rack.resumeAudio
+        enabled = rack.live.isOn
         pinned = rack.isPinned
         theme = rack.theme
         autoBypass = rack.isAutoBypass

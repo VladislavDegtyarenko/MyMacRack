@@ -5,7 +5,11 @@ struct EngineControl: View {
     @Environment(\.colorScheme) private var scheme
 
     private var status: String {
-        if rack.switching {
+        if rack.live.isOn && (rack.hostFailed || rack.mutedByFailure) {
+            return "Paused"
+        }
+
+        if rack.switching || (rack.live.isOn && rack.hostLoading) {
             return "Connecting…"
         }
 
@@ -19,7 +23,6 @@ struct EngineControl: View {
 
     var body: some View {
         Button {
-            rack.resumeAudio = false
             rack.switching = true
             rack.session?.enable(!rack.live.isOn)
         } label: {

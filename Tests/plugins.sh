@@ -10,3 +10,4 @@ for format in AU CLAP VST3; do
 done
 clang++ -std=c++20 Tests/ChainCheck.cpp Sources/Audio/Transport.cpp -o build/ChainCheck
 build/ChainCheck "$PWD/build/Tonebar.app/Contents/Helpers/TonebarChain" windows
+bash Tests/recovery.sh

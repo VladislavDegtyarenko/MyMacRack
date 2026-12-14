@@ -56,6 +56,7 @@ final class Route {
             inputRate = rate
             outputRate = device.rate
             blockSize = device.buffer
+            bridgeDevice(bridge, device.object)
             bridgeConfigure(bridge, rate, device.rate, max(tap.buffer, device.buffer))
             applyWindow()
             try output.start()

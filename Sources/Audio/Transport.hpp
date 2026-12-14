@@ -41,9 +41,10 @@ struct Transport {
     std::atomic<uint64_t> route{1};
     std::atomic<uint64_t> revision{0};
     std::atomic<uint64_t> misses{0};
+    std::atomic<uint32_t> approvedOutput{0};
 
     /** Submit this block and consume only the reply due on this exact device deadline. */
-    void exchange(float *samples, unsigned frames, double rate, uint64_t number) {
+    bool exchange(float *samples, unsigned frames, double rate, uint64_t number) {
         auto current = route.load();
         size_t bytes = frames * 2 * sizeof(float);
         if (frames <= MAX_FRAMES) {
@@ -77,8 +78,9 @@ struct Transport {
             if (match) {
                 if (route.load() != current) {
                     memset(samples, 0, bytes);
+                    return false;
                 }
-                return;
+                return true;
             }
         }
 
@@ -86,6 +88,7 @@ struct Transport {
         if (number >= PIPELINE) {
             misses.fetch_add(1);
         }
+        return false;
     }
 };
 }

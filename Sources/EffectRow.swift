@@ -6,7 +6,7 @@ struct EffectRow: View {
     let open: () -> Void
     @Environment(\.colorScheme) private var scheme
 
-    private var isMissing: Bool { rack.unavailableID == effect.id }
+    private var isMissing: Bool { rack.unavailableID == effect.id || rack.unavailable.contains(effect.id) }
     private var active: Bool { !effect.isBypassed && !isMissing }
     private var mix: Binding<Double> {
         Binding(get: { effect.wet }, set: { v in rack.update(effect.id) { $0.wet = v } })
@@ -64,6 +64,13 @@ struct EffectRow: View {
         .padding(.trailing, 10)
         .frame(height: Layout.rowHeight)
         .contextMenu {
+            if rack.unavailable.contains(effect.id) {
+                Button("Retry") { rack.syncChain(retry: true) }
+                if !effect.isBypassed {
+                    Button("Bypass") { rack.update(effect.id) { $0.isBypassed = true } }
+                }
+                Divider()
+            }
             Button("Move Up") { rack.move(effect.id, by: -1) }
             Button("Move Down") { rack.move(effect.id, by: 1) }
         }

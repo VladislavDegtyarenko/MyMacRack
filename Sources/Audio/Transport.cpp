@@ -5,7 +5,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-/** Only the two local processes map these pages. The child unlinks the name after opening it. */
+/** Only the two local processes map these pages. The parent unlinks the name on shutdown. */
 void *transportCreate(const char *name) {
     int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
     if (fd < 0) {
@@ -34,6 +34,15 @@ void transportRelease(void *memory, const char *name) {
 
 void transportUpdate(void *memory, uint64_t revision) {
     auto link = static_cast<tonebar::Transport *>(memory);
+    link->approvedOutput.store(0);
     link->revision.store(revision);
     link->route.fetch_add(1);
+}
+
+/** Only a confirmed chain can produce audio on its selected output. */
+void transportApprove(void *memory, uint64_t revision, uint32_t device) {
+    auto link = static_cast<tonebar::Transport *>(memory);
+    if (link->revision.load() == revision) {
+        link->approvedOutput.store(device);
+    }
 }

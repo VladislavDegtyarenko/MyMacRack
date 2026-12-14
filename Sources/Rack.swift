@@ -129,6 +129,50 @@ enum SceneState: String, CaseIterable {
     var live = AudioSession.State()
     var levels = [MeterReading(), MeterReading()]
     var hostFailed = false
+    var hostLoading = false
+    var unavailable = Set<UUID>()
+    private var attemptedRecovery = false
+
+    /** One automatic attempt per session. Only an explicit restart renews the allowance. */
+    func startHost(manual: Bool = false) {
+        guard let host else { return }
+        if manual {
+            attemptedRecovery = false
+        }
+
+        host.onLoading = { [weak self] in self?.hostLoading = $0 }
+        host.onIssue = { [weak self] in self?.hostIssue = $0 }
+        host.onUnavailable = { [weak self] in self?.unavailable = $0 }
+        do {
+            try host.start { [weak self] in
+                guard let self else { return }
+                self.hostLoading = false
+                if self.attemptedRecovery {
+                    self.hostFailed = true
+                    return
+                }
+
+                self.attemptedRecovery = true
+                self.hostIssue = "Restarting effects…"
+                self.startHost()
+            }
+            hostFailed = false
+            syncChain(retry: true)
+        } catch {
+            hostFailed = true
+        }
+    }
+
+    /** Prioritize a failure that is holding playback in silence. */
+    var failedEffect: Effect? {
+        let failed = effects.filter { unavailable.contains($0.id) }
+        return failed.first { !$0.isBypassed } ?? failed.first
+    }
+
+    var mutedByFailure: Bool {
+        !isAutoBypass && failedEffect?.isBypassed == false
+    }
+
     var hostIssue: String?
     var host: ChainHost?
     var catalog = [Plugin]()
@@ -146,9 +190,9 @@ enum SceneState: String, CaseIterable {
     }
 
     /** Send the active chain only after macOS confirms the output format. */
-    func syncChain() {
+    func syncChain(retry: Bool = false) {
         guard let selected = live.selected, !hostFailed else { return }
-        host?.update(effects, rate: Int(selected.rate.rounded()))
+        host?.update(effects, rate: Int(selected.rate.rounded()), device: selected.object, automatic: isAutoBypass, retry: retry)
     }
 
     var switching = false
@@ -157,7 +201,9 @@ enum SceneState: String, CaseIterable {
     var isPinned = false
     var theme = Theme.system
     var scene = SceneState.normal
-    var isAutoBypass = false
+    var isAutoBypass = false {
+        didSet { syncChain() }
+    }
     var holdEnabled = true
     var holdSeconds = 2.0
     var rmsMilliseconds = MeterReading.DEFAULT_RMS_MS {
@@ -169,7 +215,6 @@ enum SceneState: String, CaseIterable {
     var shared = sample
     var saveIssue: String?
     var stateIssue: String?
-    var resumeAudio = false
 
     var device: OutputState {
         get { outputs[output.id] ?? OutputState() }
@@ -186,7 +231,7 @@ enum SceneState: String, CaseIterable {
         copied = saved?.copied ?? []
         if let saved {
             live.fixed = saved.fixed
-            resumeAudio = saved.enabled
+            live.isOn = saved.enabled
             isPinned = saved.pinned
             isAutoBypass = saved.autoBypass
             holdEnabled = saved.holdEnabled
@@ -195,12 +240,6 @@ enum SceneState: String, CaseIterable {
             theme = saved.theme
         }
         isAnimating = false
-        // Avoid muting system audio during startup while the saved chain is still loading.
-        host?.onReady = { [weak self] in
-            guard let self, self.resumeAudio, self.live.selected != nil else { return }
-            self.resumeAudio = false
-            self.session?.enable(true)
-        }
         host?.onMissingState = { [weak self] name in
             self?.stateIssue = name.map { "Could not save settings for " + $0 + "." }
         }

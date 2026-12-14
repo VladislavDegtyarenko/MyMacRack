@@ -3,10 +3,14 @@ import Foundation
 /** Audio moves through shared memory. The pipes carry only control messages. */
 final class ChainHost {
     static var executable: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/TonebarChain") }
-    private let process = Process()
+    private var process = Process()
     var editorPID: pid_t? { process.isRunning ? process.processIdentifier : nil }
-    private let commands = Pipe()
-    private let replies = Pipe()
+    private var commands = Pipe()
+    private var device: UInt32 = 0
+    private var automatic = false
+    private var missing = Set<UUID>()
+    var onLoading: ((Bool) -> Void)?
+    var onUnavailable: ((Set<UUID>) -> Void)?
     private let queue = DispatchQueue(label: "local.tonebar.commands")
     private let name = "/tb" + UUID().uuidString.prefix(23)
     private(set) var memory: UnsafeMutableRawPointer?
@@ -22,12 +26,16 @@ final class ChainHost {
     private var received = 0
     private var snapshotRevision: UInt64 = 0
     var onSnapshot: (() -> Void)?
-    var onReady: (() -> Void)?
     var onMissingState: ((String?) -> Void)?
 
     /** The reader signals directly so Quit can wait briefly without needing the main run loop. */
     private func receive(_ number: Int, encoded: [String: String]) {
         condition.lock()
+        guard number > received else {
+            condition.unlock()
+            return
+        }
+
         for (key, value) in encoded {
             if let id = UUID(uuidString: key), let data = Data(base64Encoded: value) {
                 states[id] = data
@@ -41,7 +49,7 @@ final class ChainHost {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             if self.requested == number && self.snapshotRevision == self.revision {
-                let missing = self.previous.first { !captured.contains($0.id.uuidString) }
+                let missing = self.previous.first { !self.missing.contains($0.id) && !captured.contains($0.id.uuidString) }
                 self.onMissingState?(missing?.plugin.rawValue)
             }
             self.onSnapshot?()
@@ -81,15 +89,34 @@ final class ChainHost {
     }
 
     func start(onExit: @escaping () -> Void) throws {
-        memory = transportCreate(String(name))
-        guard memory != nil else { throw AudioFailure(message: "Cannot allocate the chain buffers.") }
+        guard !process.isRunning else { return }
+        if memory == nil {
+            memory = transportCreate(String(name))
+        }
+        guard let memory else { throw AudioFailure(message: "Cannot allocate the chain buffers.") }
 
+        transportUpdate(memory, 0)
+        sampleRate = 0
+        confirmedRevision = nil
+        previous = []
+        condition.lock()
+        received = requested
+        condition.unlock()
+        process = Process()
+        commands = Pipe()
+        let replies = Pipe()
+        let child = process
         process.executableURL = Self.executable
         process.arguments = [String(name)]
         process.standardInput = commands
         process.standardOutput = replies
-        process.terminationHandler = { _ in
-            DispatchQueue.main.async { onExit() }
+        process.terminationHandler = { [weak self] ended in
+            guard let self, let link = self.memory else { return }
+            transportUpdate(link, 0)
+            DispatchQueue.main.async {
+                guard self.process === ended else { return }
+                onExit()
+            }
         }
         try process.run()
         let input = replies.fileHandleForReading
@@ -112,13 +139,19 @@ final class ChainHost {
 
                     guard let error = reply["error"] as? String else { continue }
                     DispatchQueue.main.async { [weak self] in
+                        guard let self, self.process === child, child.isRunning else { return }
                         if let revision = reply["revision"] as? UInt64, revision > 0 {
-                            self?.confirmedRevision = error.isEmpty ? revision : nil
-                            if revision == self?.revision && error.isEmpty {
-                                self?.onReady?()
+                            guard revision == self.revision else { return }
+                            self.onLoading?(false)
+                            let ids = reply["missing"] as? [String] ?? []
+                            self.missing = Set(ids.compactMap(UUID.init(uuidString:)))
+                            self.onUnavailable?(self.missing)
+                            self.confirmedRevision = error.isEmpty ? revision : nil
+                            if error.isEmpty, let memory = self.memory {
+                                transportApprove(memory, revision, self.device)
                             }
                         }
-                        self?.onIssue?(error.isEmpty ? nil : error)
+                        self.onIssue?(error.isEmpty ? nil : error)
                     }
                 }
             }
@@ -126,16 +159,23 @@ final class ChainHost {
     }
 
     /** Reordering or changing rate invalidates queued audio. Mix edits use the active route. */
-    func update(_ effects: [Effect], rate: Int) {
-        guard let memory, rate > 0, effects != previous || rate != sampleRate else { return }
+    func update(_ effects: [Effect], rate: Int, device: UInt32, automatic: Bool, retry: Bool = false) {
+        let reload = retry || device != self.device || automatic != self.automatic || rate != sampleRate
+        guard let memory, rate > 0, process.isRunning, effects != previous || reload else { return }
+        self.device = device
+        self.automatic = automatic
         let previousIDs = Set(previous.map(\.id))
         if !previousIDs.isSubset(of: effects.map(\.id)) {
             capture()
         }
 
-        let changed = effects.map(\.id) != previous.map(\.id) || rate != sampleRate
+        let bypassChanged = zip(effects, previous).contains { current, old in
+            missing.contains(current.id) && current.isBypassed != old.isBypassed
+        }
+        let changed = reload || effects.map(\.id) != previous.map(\.id) || bypassChanged || confirmedRevision == nil
         let needsState = confirmedRevision != revision || changed
         if changed {
+            onLoading?(true)
             onMissingState?(nil)
             revision += 1
             transportUpdate(memory, revision)
@@ -151,7 +191,7 @@ final class ChainHost {
             }
             return row
         }
-        send(["revision": revision, "rate": rate, "effects": rows])
+        send(["revision": revision, "rate": rate, "effects": rows, "automatic": automatic])
     }
 
     func open(_ effect: Effect) {

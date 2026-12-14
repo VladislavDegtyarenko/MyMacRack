@@ -1,4 +1,6 @@
 #include "../Sources/Audio/Bridge.h"
+#include "../Sources/Audio/Transport.hpp"
+#include <memory>
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -131,5 +133,35 @@ int main() {
         assert(recovered[2 * i + 1] == -recovered[2 * i] / 2);
     }
     puts("PASS left impulse, RMS window, overflow recovery");
+    auto link = std::make_unique<tonebar::Transport>();
+    bridgeConnect(bridge, link.get());
+    bridgeDevice(bridge, 41);
+    bridgeConfigure(bridge, RATE, RATE, FRAMES);
+    for (int i = 0; i < 5; ++i) {
+        capture(bridge, tone);
+    }
+
+    link->approvedOutput = 41;
+    auto stale = link->output.reserve();
+    stale->route = link->route.load();
+    stale->number = 0;
+    stale->rate = RATE;
+    stale->frames = FRAMES;
+    std::fill_n(stale->samples, FRAMES * 2, 1.f);
+    link->output.publish();
+    link->route.fetch_add(1);
+    assert(render(bridge) == silence);
+    assert(render(bridge) == silence);
+    auto fresh = link->output.reserve();
+    fresh->route = link->route.load();
+    fresh->number = 0;
+    fresh->rate = RATE;
+    fresh->frames = FRAMES;
+    std::fill_n(fresh->samples, FRAMES * 2, 0.5f);
+    link->output.publish();
+    auto fade = render(bridge);
+    assert(fade[0] > 0 && fade[0] < 0.01 && std::abs(fade[238] - 0.25f) < 0.001);
+    assert(fade.back() == 0.5f);
+    puts("PASS stale output rejected, fade begins on first fresh block and reaches unity at 5 ms");
     bridgeDestroy(bridge);
 }

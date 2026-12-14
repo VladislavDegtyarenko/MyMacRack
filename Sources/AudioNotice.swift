@@ -25,7 +25,21 @@ struct AudioNotice: View {
             }
 
             if rack.hostFailed {
-                Text("The plug-in host stopped. Restart Tonebar to reload effects.")
+                Text("Effects stopped. Audio is paused.")
+                Button("Restart Effects") { rack.startHost(manual: true) }
+                    .controlSize(.small)
+            } else if let effect = rack.failedEffect {
+                let muted = rack.mutedByFailure
+                Text(effect.plugin.rawValue + (muted ? " unavailable. Audio paused." : " unavailable. Bypassed."))
+                    .lineLimit(2)
+                HStack {
+                    Button("Retry") { rack.syncChain(retry: true) }
+                    if muted {
+                        Button("Bypass") { rack.update(effect.id) { $0.isBypassed = true } }
+                    }
+                    Button("Remove") { rack.effects.removeAll { $0.id == effect.id } }
+                }
+                .controlSize(.small)
             } else if let issue = rack.hostIssue {
                 Text(issue)
             }

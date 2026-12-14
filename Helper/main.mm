@@ -36,7 +36,7 @@ int main(int argc, char **argv) {
         if (fd < 0) {
             return 2;
         }
-        shm_unlink(argv[1]);
+        // The parent owns this name across helper restarts.
         void *mapping = mmap(nullptr, sizeof(tonebar::Transport), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         close(fd);
         if (mapping == MAP_FAILED) {
@@ -72,7 +72,7 @@ int main(int argc, char **argv) {
                             failure = chain->configure(command);
                         }
                         NSString *issue = command[@"open"] && !failure ? chain->open(command) : failure;
-                        sendMessage(@{@"error":issue ?: @"", @"revision":command[@"revision"] ?: @0});
+                        sendMessage(@{@"error":issue ?: @"", @"revision":command[@"revision"] ?: @0, @"missing":chain->unavailable()});
                     });
                 }
             }

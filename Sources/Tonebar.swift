@@ -41,12 +41,7 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         signal(SIGPIPE, SIG_IGN)
         rack.host = chain
-        chain.onIssue = { [weak self] in self?.rack.hostIssue = $0 }
-        do {
-            try chain.start { [weak self] in self?.rack.hostFailed = true }
-        } catch {
-            rack.hostFailed = true
-        }
+        rack.startHost()
 
         rack.catalog = PluginCatalog.saved
         var saved: Workspace?

@@ -15,7 +15,10 @@ final class AudioSession {
     private let queue = DispatchQueue(label: "local.tonebar.audio")
     private let route = Route()
 
+    private let hasTransport: Bool
+
     init(transport: UnsafeMutableRawPointer? = nil) {
+        hasTransport = transport != nil
         route.connectHost(transport)
     }
 
@@ -40,6 +43,8 @@ final class AudioSession {
     private var savedFormats = [String: (rate: Int, buffer: Int)]()
 
     func monitor(saved: Workspace? = nil) {
+        // Capture stays muted until the matching device and chain revision are approved.
+        state.isOn = saved?.enabled == true && hasTransport
         selection = Selection(fixed: saved?.fixed, restoring: true)
         savedFormats = saved?.outputs.mapValues { ($0.rate, $0.buffer) } ?? [:]
         for key in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice] {
