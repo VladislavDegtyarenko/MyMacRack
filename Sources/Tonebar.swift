@@ -46,7 +46,11 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         rack.catalog = PluginCatalog.saved
         var saved: Workspace?
         if !CommandLine.arguments.contains("--check-plugins") && !CommandLine.arguments.contains("--check-audio") {
+            #if DAILY_TEST
+            let storage = WorkspaceStore(url: URL(fileURLWithPath: CommandLine.arguments[1]))
+            #else
             let storage = WorkspaceStore()
+            #endif
             do {
                 saved = try storage.load()
                 store = storage
@@ -113,6 +117,9 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 showPanel()
             }
         }
+        #if DAILY_TEST
+        Task { await checkDaily() }
+        #endif
         #if TEST_WINDOWS
         Task { await checkWindows() }
         #endif

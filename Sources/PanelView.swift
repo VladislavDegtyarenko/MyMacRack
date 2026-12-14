@@ -9,6 +9,7 @@ struct PanelView: View {
     var maxHeight: CGFloat = 800
     @Environment(\.colorScheme) private var scheme
     @State private var isPasting = false
+    @State private var isLoadingPreset = false
     @State private var isSaving = false
     @State private var presetName = ""
     @State private var didCopy = false
@@ -35,6 +36,18 @@ struct PanelView: View {
             }
             OutputControls(rack: rack)
             chainToolbar.padding(.top, 16).padding(.bottom, 10)
+                .alert("Replace \(rack.device.isGlobal ? "Global" : rack.output.rawValue) chain?", isPresented: $isLoadingPreset) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Replace", role: .destructive) {
+                        if let preset = rack.presets[presetName] {
+                            rack.insert(preset)
+                        }
+                    }
+                } message: {
+                    Text(rack.device.isGlobal
+                         ? "Load “\(presetName)” for all outputs using Global."
+                         : "Load “\(presetName)” only for this device.")
+                }
             effectList
         }
         .padding(14).frame(width: Layout.width)
@@ -43,6 +56,11 @@ struct PanelView: View {
         .overlay(RoundedRectangle(cornerRadius: Layout.radius, style: .continuous).strokeBorder(.primary.opacity(0.14)))
         .onChange(of: rack.effects.map(\.id)) { closeUnused() }
         .onChange(of: rack.theme) { themeChanged(rack.theme) }
+        .onChange(of: rack.output.id) {
+            isLoadingPreset = false
+            isPasting = false
+            isSaving = false
+        }
         .alert("Save Preset", isPresented: $isSaving) {
             TextField("Preset name", text: $presetName)
             Button("Cancel", role: .cancel) {}
@@ -102,7 +120,10 @@ struct PanelView: View {
                 Button("Save Preset…") { presetName = ""; isSaving = true }
                 Divider()
                 ForEach(rack.presets.keys.sorted(), id: \.self) { name in
-                    Button(name) { rack.insert(rack.presets[name] ?? []) }
+                    Button(name) {
+                        presetName = name
+                        isLoadingPreset = true
+                    }
                 }
             } label: {
                 HStack(spacing: 5) {
