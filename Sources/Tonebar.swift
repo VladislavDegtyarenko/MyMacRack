@@ -8,7 +8,6 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var item: NSStatusItem!
     private var windows = [String: NSWindow]()
     private var panelOrigin = NSPoint.zero
-    private var outsideMonitor: Any?
     private var localMonitor: Any?
 
     static func main() {
@@ -27,6 +26,8 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
+        rack.theme = Theme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "") ?? .system
+        applyTheme(rack.theme)
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Tonebar Preview")
         item.button?.action = #selector(togglePanel)
@@ -40,27 +41,22 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.delegate = self
         panel.isReleasedWhenClosed = false
-        panel.title = "Tonebar Preview"
+        panel.title = "Tonebar"
         let height = (NSScreen.main?.visibleFrame.height ?? 850) - 24
         let root = PanelView(rack: rack, openEditor: showEditor, settings: showSettings,
-                             closeUnused: closeUnusedEditors, maxHeight: height).tonebarTheme(rack)
+                             closeUnused: closeUnusedEditors, themeChanged: applyTheme,
+                             maxHeight: height).tonebarTheme(rack)
         let host = NSHostingView(rootView: root)
         host.sizingOptions = [.preferredContentSize, .minSize, .maxSize]
         panel.contentView = host
         panel.setContentSize(host.fittingSize)
-        outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            self?.hideIfUnpinned()
-        }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            if event.type == .keyDown {
-                if event.keyCode == 53 && self.panel.isKeyWindow && self.panel.attachedSheet == nil {
-                    self.panel.orderOut(nil)
-                    return nil
-                }
-            } else if let window = event.window, self.windows.values.contains(window) {
-                self.hideIfUnpinned()
+            if event.keyCode == 53 && self.panel.isKeyWindow && self.panel.attachedSheet == nil {
+                self.panel.orderOut(nil)
+                return nil
             }
+
             return event
         }
         // AppKit sets the status item's screen position after applicationDidFinishLaunching.
@@ -105,10 +101,20 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func hideIfUnpinned() {
+    func applicationDidResignActive(_ notification: Notification) {
         if !rack.isPinned && panel.attachedSheet == nil {
             panel.orderOut(nil)
         }
+    }
+
+    /** A nil override lets AppKit follow live changes to the system appearance. */
+    private func applyTheme(_ theme: Theme) {
+        switch theme {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .black: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+        UserDefaults.standard.set(theme.rawValue, forKey: "theme")
     }
 
     @objc private func showSettings() {
@@ -122,7 +128,6 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func showWindow<Content: View>(_ key: String, title: String, content: Content) {
-        hideIfUnpinned()
         if let window = windows[key] {
             if window.isMiniaturized {
                 window.deminiaturize(nil)
@@ -139,7 +144,19 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.setContentSize(window.contentView?.fittingSize ?? .zero)
         window.center()
         let offset = CGFloat(windows.count % 5) * 28
-        window.setFrameOrigin(NSPoint(x: window.frame.minX + offset, y: window.frame.minY - offset))
+        var origin = NSPoint(x: window.frame.minX + offset, y: window.frame.minY - offset)
+        if panel.isVisible, let screen = panel.screen?.visibleFrame {
+            let gap: CGFloat = 16
+            let left = panel.frame.minX - window.frame.width - gap
+            let right = panel.frame.maxX + gap
+            if left >= screen.minX {
+                origin.x = min(max(screen.minX, origin.x), left)
+            } else if right + window.frame.width <= screen.maxX {
+                origin.x = right
+            }
+        }
+
+        window.setFrameOrigin(origin)
         windows[key] = window
         window.makeKeyAndOrderFront(nil)
     }
@@ -159,7 +176,25 @@ extension Tonebar {
         try? await Task.sleep(for: .milliseconds(300))
         print("Panel", panel.isVisible, panel.frame, "status item", item.button!.window!.frame)
         precondition(panel.isVisible && panel.frame.width == Layout.width)
+        showSettings()
+        precondition(panel.isVisible && windows["settings"]!.isVisible)
+        windows.removeValue(forKey: "settings")?.close()
+        showEditor(rack.effects[0])
+        precondition(panel.isVisible)
+        let deactivation = Notification(name: NSApplication.didResignActiveNotification)
+        applicationDidResignActive(deactivation)
+        precondition(!panel.isVisible)
+        showPanel()
         rack.isPinned = true
+        applicationDidResignActive(deactivation)
+        precondition(panel.isVisible)
+        print("PASS: settings and editor focus, app deactivation, pin")
+        for theme in [Theme.light, .black, .system] {
+            rack.theme = theme
+            try? await Task.sleep(for: .milliseconds(90))
+            print("Theme", theme.rawValue, NSApp.appearance?.name.rawValue ?? "System")
+        }
+
         for effect in rack.effects {
             showEditor(effect)
         }

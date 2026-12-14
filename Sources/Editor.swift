@@ -3,6 +3,8 @@ import SwiftUI
 struct Editor: View {
     let rack: Rack
     let id: UUID
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         if let effect = rack.effects.first(where: { $0.id == id }) {
             VStack(alignment: .leading, spacing: 16) {
@@ -28,7 +30,7 @@ struct Editor: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             .padding(22).frame(width: 454)
-            .background(rack.isDark ? Color.ink : .paper)
+            .background(scheme == .dark ? Color.ink : .paper)
         }
     }
 }

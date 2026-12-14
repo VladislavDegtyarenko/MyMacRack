@@ -8,7 +8,7 @@ enum Layout {
 
 extension Color {
     static let signal = Color(red: 0.17, green: 0.83, blue: 0.67)
-    static let ink = Color(red: 0.095, green: 0.105, blue: 0.122)
+    static let ink = Color.black
     static let paper = Color(red: 0.955, green: 0.961, blue: 0.971)
 
     /** Keeps small green labels readable in either appearance. */

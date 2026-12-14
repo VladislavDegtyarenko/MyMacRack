@@ -1,6 +1,20 @@
 import Foundation
 import Observation
 
+enum Theme: String, CaseIterable {
+    case system = "System"
+    case light = "Light"
+    case black = "Black"
+
+    var next: Theme {
+        switch self {
+        case .system: .light
+        case .light: .black
+        case .black: .system
+        }
+    }
+}
+
 enum Plugin: String, CaseIterable {
     case equalizer = "FabFilter Pro-Q 4"
     case compressor = "FabFilter Pro-C 3"
@@ -101,7 +115,7 @@ enum SceneState: String, CaseIterable {
     var output = Output.speakers
     var followsSystem = true
     var isPinned = false
-    var isDark = true
+    var theme = Theme.system
     var scene = SceneState.normal
     var isAutoBypass = false
     var holdEnabled = true

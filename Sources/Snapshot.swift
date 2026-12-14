@@ -5,10 +5,11 @@ import SwiftUI
     static func export(to path: String) {
         let folder = URL(fileURLWithPath: path, isDirectory: true)
         let rack = Rack()
+        rack.theme = .black
         rack.isAnimating = false
         rack.isPinned = true
         let light = Rack()
-        light.isDark = false
+        light.theme = .light
         light.isAnimating = false
         light.isPinned = true
         let pair = HStack(spacing: 28) {
@@ -19,12 +20,12 @@ import SwiftUI
         .padding(32)
         .background(Color(red: 0.81, green: 0.84, blue: 0.86))
         render(pair, to: folder.appendingPathComponent("Tonebar.png"))
-        for dark in [true, false] {
-            rack.isDark = dark
-            let name = dark ? "Dark" : "Light"
+        for theme in Theme.allCases {
+            rack.theme = theme
+            let name = theme.rawValue
             render(PanelView(rack: rack).tonebarTheme(rack), to: folder.appendingPathComponent("\(name).png"))
         }
-        rack.isDark = true
+        rack.theme = .black
         rack.device.isGlobal = false
         render(PanelView(rack: rack).tonebarTheme(rack), to: folder.appendingPathComponent("Empty.png"))
         rack.device.isGlobal = true

@@ -25,7 +25,12 @@ struct Preferences: View {
                 }
             }
             Section("Design preview") {
-                Toggle("Dark appearance", isOn: $rack.isDark)
+                Picker("Theme", selection: $rack.theme) {
+                    ForEach(Theme.allCases, id: \.self) { theme in
+                        Text(theme.rawValue).tag(theme)
+                    }
+                }
+                .pickerStyle(.menu)
                 Toggle("Animate demo meters", isOn: $rack.isAnimating)
                 Picker("Preview state", selection: $rack.scene) {
                     ForEach(SceneState.allCases, id: \.self) { state in

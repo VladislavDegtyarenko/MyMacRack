@@ -3,6 +3,25 @@ import Foundation
 @main enum RackTests {
     static func main() {
         let rack = Rack()
+        precondition(rack.theme == .system)
+        precondition(Theme.system.next == .light && Theme.light.next == .black && Theme.black.next == .system)
+        for count in 1...12 {
+            for source in 0..<count {
+                for target in 0..<count {
+                    let drag = RowDrag(source: source, translation: CGFloat(target - source) * 78, height: 78, count: count)
+                    var expected = Array(0..<count)
+                    expected.insert(expected.remove(at: source), at: target)
+                    for (slot, index) in expected.enumerated() {
+                        precondition((source == index ? drag.destination : drag.slot(for: index)) == slot)
+                    }
+                }
+            }
+        }
+        precondition(RowDrag(source: 1, translation: 38, height: 78, count: 3).destination == 1)
+        precondition(RowDrag(source: 1, translation: -40, height: 78, count: 3).destination == 0)
+        precondition(RowDrag(source: 1, translation: 8_000, height: 78, count: 3).position == 156)
+        precondition(RowDrag(source: 1, translation: -8_000, height: 78, count: 3).position == 0)
+        print("PASS: theme cycle, reorder previews, half-row thresholds and edge clamping")
         let original = rack.effects
         let first = original[0].id
         rack.copied = original

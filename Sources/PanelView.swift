@@ -5,6 +5,7 @@ struct PanelView: View {
     var openEditor: (Effect) -> Void = { _ in }
     var settings: () -> Void = {}
     var closeUnused: () -> Void = {}
+    var themeChanged: (Theme) -> Void = { _ in }
     var maxHeight: CGFloat = 800
     @Environment(\.colorScheme) private var scheme
     @State private var isPasting = false
@@ -35,6 +36,7 @@ struct PanelView: View {
         .clipShape(RoundedRectangle(cornerRadius: Layout.radius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Layout.radius, style: .continuous).strokeBorder(.primary.opacity(0.14)))
         .onChange(of: rack.effects.map(\.id)) { closeUnused() }
+        .onChange(of: rack.theme) { themeChanged(rack.theme) }
         .alert("Save Preset", isPresented: $isSaving) {
             TextField("Preset name", text: $presetName)
             Button("Cancel", role: .cancel) {}
@@ -55,12 +57,8 @@ struct PanelView: View {
         HStack(spacing: 6) {
             Image(systemName: "waveform").font(.system(size: 17, weight: .bold)).foregroundStyle(accent)
             Text("Tonebar").font(.system(size: 16, weight: .bold))
-            Text("AUDIO DEMO").font(.system(size: 9, weight: .semibold)).tracking(0.6)
-                .foregroundStyle(.secondary).padding(.horizontal, 5).padding(.vertical, 3)
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.35)))
-                .help("Simulated signal and devices. System audio is unchanged.")
             Spacer()
-            IconButton(symbol: rack.isDark ? "sun.max" : "moon", label: "Switch appearance") { rack.isDark.toggle() }
+            ThemeButton(theme: $rack.theme)
             IconButton(symbol: rack.isPinned ? "pin.fill" : "pin", label: rack.isPinned ? "Unpin panel" : "Pin panel",
                        color: rack.isPinned ? accent : .secondary) { rack.isPinned.toggle() }
             IconButton(symbol: "gearshape", label: "Settings", action: settings)
@@ -132,19 +130,7 @@ struct PanelView: View {
                     Text("Add an effect or paste a chain.").font(.system(size: 12)).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity)
             } else {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(rack.effects) { effect in
-                            EffectRow(rack: rack, effect: effect) { openEditor(effect) }
-                                .overlay(alignment: .bottom) {
-                                    if effect.id != rack.effects.last?.id {
-                                        Divider().padding(.leading, 80).padding(.trailing, 14)
-                                    }
-                                }
-                        }
-                    }
-                }
-                .scrollBounceBehavior(.basedOnSize)
+                EffectList(rack: rack, openEditor: openEditor)
             }
         }
         .frame(height: listHeight)

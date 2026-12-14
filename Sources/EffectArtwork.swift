@@ -11,7 +11,7 @@ extension Plugin {
     }
 }
 
-struct EffectArtwork: View {
+struct EffectArtwork: View, Equatable {
     let plugin: Plugin
     var intensity = 0.5
 
