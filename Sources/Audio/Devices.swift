@@ -33,6 +33,8 @@ struct AudioDevice: Equatable {
     let buffer: UInt32
     let volume: Float?
     let isMuted: Bool?
+    var rates = [Int]()
+    var buffers = [Int]()
 }
 
 enum Devices {
@@ -110,7 +112,9 @@ enum Devices {
 
             return AudioDevice(output: Output(id: uid, rawValue: name, symbol: symbol), object: id,
                                rate: rate, buffer: buffer, volume: read(id, volume, Float(0), scope: outputScope),
-                               isMuted: read(id, mute, UInt32(0), scope: outputScope).map { $0 != 0 })
+                               isMuted: read(id, mute, UInt32(0), scope: outputScope).map { $0 != 0 },
+                               rates: choices(id, rate: true, current: Int(rate)),
+                               buffers: choices(id, rate: false, current: Int(buffer)))
         }
     }
 }

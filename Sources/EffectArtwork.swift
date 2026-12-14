@@ -6,7 +6,7 @@ extension Plugin {
         case .equalizer: Color(red: 0.22, green: 0.74, blue: 1)
         case .compressor: Color(red: 1, green: 0.63, blue: 0.22)
         case .reverb: Color(red: 0.76, green: 0.56, blue: 1)
-        case .filter: .signal
+        default: .signal
         }
     }
 }

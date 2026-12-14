@@ -14,12 +14,20 @@ final class AudioSession {
 
     private let queue = DispatchQueue(label: "local.tonebar.audio")
     private let route = Route()
+
+    init(transport: UnsafeMutableRawPointer? = nil) {
+        route.connectHost(transport)
+    }
+
     private var timer: DispatchSourceTimer?
     private var state = State()
     private var selection = Selection()
     private var previousState: State?
     private var nextRefresh = 0.0
     private var rms = 300.0
+    private var lastMisses: UInt64 = 0
+    private var lateSince: TimeInterval?
+    private let lateWarning = "The effect chain is too slow. Increase the buffer or remove an effect."
     private var capture = StreamMonitor()
     private var playback = StreamMonitor()
     private var restoreDeadline: TimeInterval?
@@ -127,6 +135,32 @@ final class AudioSession {
         }
     }
 
+    func setFormat(rate: Bool, value: Int, for uid: String) {
+        queue.async {
+            guard let selected = self.state.selected, selected.output.id == uid else { return }
+            let previous = rate ? Int(selected.rate) : Int(selected.buffer)
+            guard value != previous, (rate ? selected.rates : selected.buffers).contains(value) else { return }
+            self.route.fadeAndSuspend()
+            do {
+                try Devices.applyFormat(selected, rate: rate, value: value)
+                if self.state.isOn {
+                    guard let updated = Devices.list().first(where: { $0.output.id == uid }),
+                          Devices.current == updated.object else { throw AudioFailure(message: "Output changed.") }
+                    try self.route.connect(updated)
+                    self.capture = StreamMonitor()
+                    self.playback = StreamMonitor()
+                }
+
+                self.state.issue = nil
+            } catch {
+                try? Devices.applyFormat(selected, rate: rate, value: previous)
+                self.state.issue = error.localizedDescription
+            }
+
+            self.refresh()
+        }
+    }
+
     func setWindow(_ milliseconds: Double) {
         queue.async { self.rms = milliseconds }
     }
@@ -222,6 +256,21 @@ final class AudioSession {
             return
         }
 
+        if levels.misses > lastMisses {
+            lateSince = lateSince ?? now
+            if now - (lateSince ?? now) > 0.6 && state.issue == nil {
+                state.issue = lateWarning
+                publish()
+            }
+        } else {
+            lateSince = nil
+            if state.issue == lateWarning {
+                state.issue = nil
+                publish()
+            }
+        }
+
+        lastMisses = levels.misses
         onLevels?(levels)
     }
 
@@ -230,7 +279,7 @@ final class AudioSession {
         queue.async {
             let stats = self.route.levels(milliseconds: self.rms)
             print("Tap Hz", self.route.inputRate, "input frames", stats.captured, "output frames", stats.rendered,
-                  "underruns", stats.underruns, "overruns", stats.overruns)
+                  "underruns", stats.underruns, "overruns", stats.overruns, "missed replies", stats.misses)
             fflush(stdout)
         }
     }

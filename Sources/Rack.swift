@@ -15,18 +15,33 @@ enum Theme: String, CaseIterable {
     }
 }
 
-enum Plugin: String, CaseIterable {
-    case equalizer = "FabFilter Pro-Q 4"
-    case compressor = "FabFilter Pro-C 3"
-    case reverb = "ValhallaSupermassive"
-    case filter = "Low Pass Filter"
+struct Plugin: Hashable, Codable {
+    let name: String
+    let format: String
+    var vendor = ""
+    var path = ""
+    var key = ""
+    var rawValue: String { vendor == "FabFilter" && !name.hasPrefix(vendor) ? "FabFilter " + name : name }
+    var fields: [String: String] {
+        ["name": name, "format": format, "vendor": vendor, "path": path, "key": key]
+    }
 
-    var format: String {
-        switch self {
-        case .equalizer, .filter: "AU"
-        case .compressor: "CLAP"
-        case .reverb: "VST3"
+    static let equalizer = Plugin(name: "FabFilter Pro-Q 4", format: "AU")
+    static let compressor = Plugin(name: "FabFilter Pro-C 3", format: "CLAP")
+    static let reverb = Plugin(name: "ValhallaSupermassive", format: "VST3")
+    static let filter = Plugin(name: "Low Pass Filter", format: "AU")
+    static let allCases = [equalizer, compressor, reverb, filter]
+
+    var artwork: Plugin {
+        if name.contains("Pro-Q") {
+            return .equalizer
         }
+
+        if name.contains("Pro-C") {
+            return .compressor
+        }
+
+        return name.contains("Supermassive") ? .reverb : .filter
     }
 
     var parameters: [String] {
@@ -34,12 +49,12 @@ enum Plugin: String, CaseIterable {
         case .equalizer: ["Frequency", "Gain", "Bandwidth"]
         case .compressor: ["Threshold", "Ratio", "Attack"]
         case .reverb: ["Delay", "Warp", "Feedback"]
-        case .filter: ["Cutoff", "Resonance"]
+        default: ["Cutoff", "Resonance"]
         }
     }
 }
 
-struct Effect: Identifiable {
+struct Effect: Identifiable, Equatable {
     var id = UUID()
     let plugin: Plugin
     var wet = 1.0
@@ -102,6 +117,28 @@ enum SceneState: String, CaseIterable {
     var live = AudioSession.State()
     var levels = [MeterReading(), MeterReading()]
     var hostFailed = false
+    var hostIssue: String?
+    var host: ChainHost?
+    var catalog = [Plugin]()
+    var scanning = false
+    var skipped = 0
+
+    func scan() {
+        guard !scanning else { return }
+        scanning = true
+        PluginCatalog.scan { [weak self] found, failures in
+            self?.catalog = found
+            self?.skipped = failures
+            self?.scanning = false
+        }
+    }
+
+    /** Send the active chain only after macOS confirms the output format. */
+    func syncChain() {
+        guard let selected = live.selected, !hostFailed else { return }
+        host?.update(effects, rate: Int(selected.rate.rounded()))
+    }
+
     var switching = false
     var output = Output.speakers
     var followsSystem = true
@@ -157,6 +194,7 @@ enum SceneState: String, CaseIterable {
         values.volume = Double(selected.volume ?? 1)
         values.isMuted = selected.isMuted ?? false
         device = values
+        syncChain()
     }
 
     private func measure(_ values: Levels) {
@@ -174,6 +212,7 @@ enum SceneState: String, CaseIterable {
             } else {
                 device.effects = newValue
             }
+            syncChain()
         }
     }
 

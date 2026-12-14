@@ -8,12 +8,17 @@ extern "C" {
 typedef struct Bridge Bridge;
 typedef struct {
     float peak[2], rms[2];
-    uint64_t captured, rendered, underruns, overruns;
+    uint64_t captured, rendered, underruns, overruns, misses;
     bool invalidLayout;
 } Levels;
 
 OSStatus bridgeAttach(Bridge *, AudioObjectID, AudioDeviceIOProcID *);
 AURenderCallbackStruct bridgeCallback(Bridge *);
+void *transportCreate(const char *name);
+void transportRelease(void *, const char *name);
+void transportUpdate(void *, uint64_t revision);
+void bridgeConnect(Bridge *, void *);
+void bridgeFadeOut(Bridge *);
 Bridge *bridgeCreate(void);
 void bridgeDestroy(Bridge *);
 void bridgeSuspend(Bridge *);

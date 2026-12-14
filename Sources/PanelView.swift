@@ -23,7 +23,7 @@ struct PanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             header.padding(.bottom, 12)
-            if rack.session != nil && (rack.live.waiting || rack.live.issue != nil || rack.hostFailed) {
+            if rack.session != nil && (rack.live.waiting || rack.live.issue != nil || rack.hostFailed || rack.hostIssue != nil) {
                 AudioNotice(rack: rack).padding(.bottom, 10)
             } else if hasNotice {
                 Notice(rack: rack, settings: settings).padding(.bottom, 10)
@@ -31,7 +31,11 @@ struct PanelView: View {
             OutputControls(rack: rack)
             chainToolbar.padding(.top, 16).padding(.bottom, 10)
             effectList
-            addMenu.padding(.top, 10).disabled(rack.session != nil)
+            if rack.session != nil {
+                PluginPicker(rack: rack).padding(.top, 10).disabled(rack.hostFailed || rack.live.selected == nil)
+            } else {
+                addMenu.padding(.top, 10)
+            }
         }
         .padding(14).frame(width: Layout.width)
         .background(scheme == .dark ? Color.ink : Color.paper)
@@ -77,6 +81,7 @@ struct PanelView: View {
                     let selected = rack.device.isGlobal == global
                     Button {
                         rack.device.isGlobal = global
+                        rack.syncChain()
                         rack.scene = .normal
                     } label: {
                         Text(global ? "Global" : "Device")
@@ -132,7 +137,7 @@ struct PanelView: View {
                 VStack(spacing: 8) {
                     Image(systemName: "waveform.path").font(.system(size: 26)).foregroundStyle(.secondary)
                     Text("No effects").font(.headline)
-                    Text(rack.session == nil ? "Add an effect or paste a chain." : "Plug-in hosting is not available in this build.").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("Add an effect or paste a chain.").font(.system(size: 12)).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity)
             } else {
                 EffectList(rack: rack, openEditor: openEditor)

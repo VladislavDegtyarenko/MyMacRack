@@ -32,7 +32,7 @@ struct EngineControl: View {
             .background((rack.live.isOn ? Color.accent(scheme) : Color.primary).opacity(0.1), in: Capsule())
         }
         .buttonStyle(.plain)
-        .disabled(rack.switching || (!rack.live.isOn && rack.live.selected == nil))
+        .disabled(rack.switching || (!rack.live.isOn && (rack.live.selected == nil || rack.hostFailed)))
         .help(rack.live.isOn ? "Stop capture and restore direct playback" : "Route system audio through Tonebar")
     }
 }

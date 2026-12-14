@@ -1,4 +1,5 @@
 #include "Bridge.h"
+#include "Transport.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -51,7 +52,20 @@ struct Bridge {
     double ratio = 1;
     double phase = 0;
     bool primed = false;
+    tonebar::Transport *link = nullptr;
+    uint64_t sequence = 0;
+    double rate = 0;
+    float gain = 1;
+    std::atomic<bool> fading{false};
 };
+
+void bridgeConnect(Bridge *bridge, void *memory) {
+    bridge->link = static_cast<tonebar::Transport *>(memory);
+}
+
+void bridgeFadeOut(Bridge *bridge) {
+    bridge->fading.store(true);
+}
 
 Bridge *bridgeCreate() { return new Bridge(); }
 void bridgeDestroy(Bridge *bridge) { delete bridge; }
@@ -64,6 +78,13 @@ void bridgeSuspend(Bridge *bridge) {
 /** Called only with the output stopped. Discard everything from the previous route. */
 void bridgeConfigure(Bridge *bridge, double inputRate, double outputRate, unsigned blockSize) {
     bridge->invalidLayout.store(false);
+    bridge->rate = outputRate;
+    bridge->sequence = 0;
+    bridge->fading.store(false);
+    if (bridge->link) {
+        bridge->link->route.fetch_add(1);
+        bridge->gain = 0;
+    }
     // Advance a full ring so an old producer cannot publish across a reconnect.
     uint64_t start = (bridge->written.load() & ~PAUSED) + CAPACITY;
     bridge->consumed.store(start);
@@ -93,6 +114,7 @@ Levels bridgeRead(Bridge *bridge) {
     levels.rendered = bridge->rendered.load();
     levels.underruns = bridge->underruns.load();
     levels.overruns = bridge->overruns.load();
+    levels.misses = bridge->link ? bridge->link->misses.load() : 0;
     levels.invalidLayout = bridge->invalidLayout.load();
     return levels;
 }
@@ -189,6 +211,11 @@ OSStatus bridgeRender(void *context, AudioUnitRenderActionFlags *, const AudioTi
     }
 
     if (available < std::ceil(frames * step + bridge.phase) + 1) {
+        if (bridge.link) {
+            bridge.link->route.fetch_add(1);
+            bridge.sequence = 0;
+        }
+
         bridge.underruns.fetch_add(1);
         bridge.primed = false;
         bridge.consumed.store(end);
@@ -224,10 +251,27 @@ OSStatus bridgeRender(void *context, AudioUnitRenderActionFlags *, const AudioTi
             }
 
             destination[i * 2 + c] = sample;
-            peaks[c] = std::max(peaks[c], std::abs(sample));
-            bridge.channels[c].measure(sample, window);
         }
         phase += step;
+    }
+
+    if (bridge.link) {
+        bridge.link->exchange(destination, frames, bridge.rate, bridge.sequence++);
+    }
+
+    float gainStep = (bridge.fading.load() ? -1 : 1) / (bridge.rate * 0.005);
+    for (unsigned i = 0; i < frames; ++i) {
+        bridge.gain = std::clamp(bridge.gain + gainStep, 0.f, 1.f);
+        for (int c = 0; c < 2; ++c) {
+            float &sample = destination[i * 2 + c];
+            if (!std::isfinite(sample)) {
+                sample = 0;
+            }
+
+            peaks[c] = std::max(peaks[c], std::abs(sample));
+            bridge.channels[c].measure(sample, window);
+            sample *= bridge.gain;
+        }
     }
 
     for (int c = 0; c < 2; ++c) {

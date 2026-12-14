@@ -1,0 +1,77 @@
+#include "Chain.hpp"
+#include <fcntl.h>
+#include <sys/mman.h>
+
+/** Isolate protocol messages from text printed by third-party libraries. */
+static void sendMessage(id object) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:object options:0 error:nil];
+    printf("TONEBAR %.*s\n", int(data.length), static_cast<const char *>(data.bytes));
+    fflush(stdout);
+}
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        if (argc != 2) {
+            return 1;
+        }
+
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        if (argv[1][0] != '/' || [@(argv[1]) hasSuffix:@".clap"] || [@(argv[1]) hasSuffix:@".vst3"]) {
+            NSString *path = @(argv[1]);
+            NSMutableArray *results = [NSMutableArray array];
+            if ([path isEqual:@"AU"]) {
+                scanAU(results);
+            } else if ([path hasSuffix:@".clap"]) {
+                scanCLAP(path, results);
+            } else {
+                scanVST(path, results);
+            }
+
+            sendMessage(results);
+            return 0;
+        }
+
+        int fd = shm_open(argv[1], O_RDWR, 0);
+        if (fd < 0) {
+            return 2;
+        }
+        shm_unlink(argv[1]);
+        void *mapping = mmap(nullptr, sizeof(tonebar::Transport), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        close(fd);
+        if (mapping == MAP_FAILED) {
+            return 3;
+        }
+
+        auto chain = new Chain(static_cast<tonebar::Transport *>(mapping));
+        [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *) {
+            if (NSString *issue = chain->idle()) {
+                sendMessage(@{@"error":issue});
+            }
+        }];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            char *line = nullptr;
+            size_t capacity = 0;
+            while (getline(&line, &capacity, stdin) > 0) {
+                @autoreleasepool {
+                    NSData *bytes = [NSData dataWithBytes:line length:strlen(line)];
+                    NSDictionary *command = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
+                    if (!command) {
+                        continue;
+                    }
+                    dispatch_sync(dispatch_get_main_queue(), ^{
+                        NSString *issue = command[@"open"] ? chain->open(command) : chain->configure(command);
+                        sendMessage(@{@"error":issue ?: @"", @"revision":command[@"revision"] ?: @0});
+                    });
+                }
+            }
+            free(line);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                delete chain;
+                [NSApp terminate:nil];
+            });
+        });
+        [NSApp run];
+    }
+    return 0;
+}

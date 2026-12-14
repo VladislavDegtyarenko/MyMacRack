@@ -15,7 +15,7 @@ struct EffectRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Button(action: open) {
-                EffectArtwork(plugin: effect.plugin).equatable().frame(width: 40, height: 40)
+                EffectArtwork(plugin: effect.plugin.artwork).equatable().frame(width: 40, height: 40)
                     .saturation(active ? 1 : 0).opacity(active ? 1 : 0.54)
             }
             .buttonStyle(.plain).accessibilityLabel("Open \(effect.plugin.rawValue)")

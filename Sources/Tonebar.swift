@@ -34,14 +34,20 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
+        signal(SIGPIPE, SIG_IGN)
+        rack.host = chain
+        chain.onIssue = { [weak self] in self?.rack.hostIssue = $0 }
         do {
             try chain.start { [weak self] in self?.rack.hostFailed = true }
         } catch {
             rack.hostFailed = true
         }
 
-        rack.attach(AudioSession())
-        if CommandLine.arguments.contains("--check-audio") {
+        rack.catalog = PluginCatalog.saved
+        rack.attach(AudioSession(transport: chain.memory))
+        if CommandLine.arguments.contains("--check-plugins") {
+            Task { await checkPlugins() }
+        } else if CommandLine.arguments.contains("--check-audio") {
             Task { await checkAudio() }
         }
         #endif
@@ -97,16 +103,69 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         chain.stop()
     }
 
+    /** Select only the agreed formats in diagnostics, without falling back to another binary. */
+    private func loadTestEffects() {
+        for (name, format) in [("Pro-Q 4", "AU"), ("Pro-C 3", "CLAP"), ("ValhallaSupermassive", "VST3")] {
+            guard let plugin = rack.catalog.first(where: { $0.name.contains(name) && $0.format == format }) else {
+                print("Missing", name, format)
+                continue
+            }
+            rack.effects.append(Effect(plugin: plugin, wet: format == "VST3" ? 0.24 : 1))
+            print("Added", plugin.name, plugin.format)
+        }
+    }
+
+    /** Check the real registry and editor commands without starting capture. */
+    private func checkPlugins() async {
+        rack.scan()
+        while rack.scanning {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+
+        print("Catalog", rack.catalog.count, "skipped", rack.skipped)
+        loadTestEffects()
+
+        try? await Task.sleep(for: .seconds(1))
+        for effect in rack.effects {
+            showEditor(effect)
+        }
+
+        try? await Task.sleep(for: .seconds(1))
+        print("Effects", rack.effects.count, "host", rack.hostFailed, rack.hostIssue ?? "OK")
+        if let effect = rack.effects.first {
+            rack.update(effect.id) { $0.wet = 0.5 }
+            rack.update(effect.id) { $0.isBypassed = true }
+            rack.move(effect.id, by: 2)
+        }
+
+        try? await Task.sleep(for: .milliseconds(250))
+        rack.effects = []
+        try? await Task.sleep(for: .milliseconds(500))
+        print("Removed", rack.effects.count, rack.hostIssue ?? "OK")
+        fflush(stdout)
+        NSApp.terminate(nil)
+    }
+
     /** Exercise the packaged app under its own audio permission. Emit only numeric diagnostics. */
     private func checkAudio() async {
         try? await Task.sleep(for: .seconds(1))
         guard let session = rack.session else { return }
+        if CommandLine.arguments.contains("--with-effects") {
+            loadTestEffects()
+            try? await Task.sleep(for: .seconds(1))
+            guard rack.effects.count == 3, rack.hostIssue == nil, !rack.hostFailed else {
+                print("Effect check unavailable", rack.hostIssue ?? "Check the catalog")
+                NSApp.terminate(nil)
+                return
+            }
+        }
+
         session.enable(true)
         var activeSeconds = 0
         for _ in 0..<90 {
             try? await Task.sleep(for: .seconds(1))
             print("Tonebar", rack.output.rawValue, rack.live.isOn, rack.live.waiting,
-                  rack.live.issue ?? "OK", rack.levels.map { $0.peak })
+                  rack.live.issue ?? rack.hostIssue ?? "OK", rack.levels.map { $0.peak })
             fflush(stdout)
             if rack.live.isOn {
                 activeSeconds += 1
@@ -175,6 +234,11 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func showEditor(_ effect: Effect) {
+        if rack.session != nil {
+            chain.open(effect)
+            return
+        }
+
         showWindow(effect.id.uuidString, title: "\(effect.plugin.rawValue) · Preview",
                    content: Editor(rack: rack, id: effect.id).tonebarTheme(rack))
     }

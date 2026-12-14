@@ -1,0 +1,220 @@
+#include "Processor.hpp"
+#include <clap/clap.h>
+
+namespace {
+/** Initialize each shared CLAP entry once, including bundles with several effects. */
+const clap_plugin_factory_t *openFactory(NSString *path) {
+    auto bundle = module(path);
+    if (!bundle) {
+        return nullptr;
+    }
+
+    auto entry = static_cast<const clap_plugin_entry_t *>(CFBundleGetDataPointerForName(bundle, CFSTR("clap_entry")));
+    static NSMutableSet *initialized = [NSMutableSet set];
+    if (!entry || !clap_version_is_compatible(entry->clap_version)) {
+        return nullptr;
+    }
+
+    if (![initialized containsObject:path]) {
+        if (!entry->init(path.fileSystemRepresentation)) {
+            return nullptr;
+        }
+
+        [initialized addObject:path];
+    }
+    return static_cast<const clap_plugin_factory_t *>(entry->get_factory(CLAP_PLUGIN_FACTORY_ID));
+}
+
+struct Clap : Processor {
+    const clap_plugin_t *plugin = nullptr;
+    const clap_plugin_gui_t *gui = nullptr;
+    const clap_plugin_state_t *state = nullptr;
+    const clap_plugin_latency_t *delay = nullptr;
+    std::atomic<bool> needsCallback{false};
+    bool active = false, started = false;
+    NSView *view = nil;
+    int64_t time = 0;
+    StereoBuffer sidechain;
+    unsigned inputs = 1;
+    unsigned sideChannels = 2;
+    clap_host_t host{CLAP_VERSION, this, "Tonebar", "Tonebar", "", "0.3",
+        [](const clap_host_t *, const char *) -> const void * { return nullptr; },
+        [](const clap_host_t *) {}, [](const clap_host_t *) {},
+        [](const clap_host_t *h) { static_cast<Clap *>(h->host_data)->needsCallback.store(true); }};
+
+    ~Clap() override {
+        if (view) {
+            gui->hide(plugin);
+            gui->destroy(plugin);
+        }
+
+        if (started) {
+            plugin->stop_processing(plugin);
+        }
+
+        if (active) {
+            plugin->deactivate(plugin);
+        }
+
+        if (plugin) {
+            plugin->destroy(plugin);
+        }
+    }
+
+    void idle() override {
+        if (needsCallback.exchange(false)) {
+            plugin->on_main_thread(plugin);
+        }
+    }
+
+    bool prepare(const clap_plugin_factory_t *factory, NSString *key, double rate) {
+        plugin = factory->create_plugin(factory, &host, key.UTF8String);
+        if (!plugin || !plugin->init(plugin)) {
+            return false;
+        }
+
+        auto ports = static_cast<const clap_plugin_audio_ports_t *>(plugin->get_extension(plugin, CLAP_EXT_AUDIO_PORTS));
+        for (bool input : {true, false}) {
+            clap_audio_port_info_t info{};
+            if (!ports || !ports->get(plugin, 0, input, &info) || info.channel_count != 2) {
+                return false;
+            }
+        }
+
+        inputs = ports->count(plugin, true);
+        if (inputs < 1 || inputs > 2 || ports->count(plugin, false) != 1) {
+            return false;
+        }
+
+        if (inputs == 2) {
+            clap_audio_port_info_t side{};
+            if (!ports->get(plugin, 1, true, &side) || side.channel_count > 2) {
+                return false;
+            }
+            sideChannels = side.channel_count;
+        }
+
+        gui = static_cast<const clap_plugin_gui_t *>(plugin->get_extension(plugin, CLAP_EXT_GUI));
+        state = static_cast<const clap_plugin_state_t *>(plugin->get_extension(plugin, CLAP_EXT_STATE));
+        delay = static_cast<const clap_plugin_latency_t *>(plugin->get_extension(plugin, CLAP_EXT_LATENCY));
+        active = plugin->activate(plugin, rate, 1, MAX_FRAMES);
+        return active;
+    }
+
+    unsigned latency() override { return delay ? delay->get(plugin) : 0; }
+
+    bool render(StereoBuffer &input, StereoBuffer &output, unsigned frames) override {
+        if (!started) {
+            started = plugin->start_processing(plugin);
+            if (!started) {
+                return false;
+            }
+        }
+
+        clap_audio_buffer_t in[] = {{input.channels, nullptr, 2, 0, 0}, {sidechain.channels, nullptr, sideChannels, 0, 3}};
+        clap_audio_buffer_t out{output.channels, nullptr, 2, 0, 0};
+        clap_input_events_t events{nullptr, [](const clap_input_events_t *) -> uint32_t { return 0; },
+            [](const clap_input_events_t *, uint32_t) -> const clap_event_header_t * { return nullptr; }};
+        clap_output_events_t sent{nullptr, [](const clap_output_events_t *, const clap_event_header_t *) { return true; }};
+        clap_process_t process{time, frames, nullptr, in, &out, inputs, 1, &events, &sent};
+        time += frames;
+        return plugin->process(plugin, &process) != CLAP_PROCESS_ERROR;
+    }
+
+    NSView *editor() override {
+        if (view) {
+            return view;
+        }
+
+        if (!gui || !gui->create(plugin, CLAP_WINDOW_API_COCOA, false)) {
+            return nil;
+        }
+
+        uint32_t width = 800, height = 500;
+        gui->get_size(plugin, &width, &height);
+        view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+        clap_window_t parent{};
+        parent.api = CLAP_WINDOW_API_COCOA;
+        parent.cocoa = (__bridge void *)view;
+        if (!gui->set_parent(plugin, &parent) || !gui->show(plugin)) {
+            gui->destroy(plugin);
+            view = nil;
+        }
+        return view;
+    }
+
+    NSData *save() override {
+        NSMutableData *data = [NSMutableData data];
+        clap_ostream_t stream{(__bridge void *)data, [](const clap_ostream_t *s, const void *buffer, uint64_t n) -> int64_t {
+            [(__bridge NSMutableData *)s->ctx appendBytes:buffer length:n];
+            return n;
+        }};
+        return state && state->save(plugin, &stream) ? data : nil;
+    }
+
+    bool restore(NSData *data) override {
+        struct Reader { const char *bytes; uint64_t remaining; };
+        Reader reader{static_cast<const char *>(data.bytes), data.length};
+        clap_istream_t stream{&reader, [](const clap_istream_t *s, void *buffer, uint64_t n) -> int64_t {
+            auto &r = *static_cast<Reader *>(s->ctx);
+            n = std::min(n, r.remaining);
+            memcpy(buffer, r.bytes, n);
+            r.bytes += n;
+            r.remaining -= n;
+            return n;
+        }};
+        return state && state->load(plugin, &stream);
+    }
+
+    bool changeParameter() override {
+        auto params = static_cast<const clap_plugin_params_t *>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
+        clap_param_info_t info{};
+        if (!params || !params->get_info(plugin, 0, &info)) {
+            return false;
+        }
+
+        clap_event_param_value_t event{};
+        event.header = {sizeof(event), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0};
+        event.param_id = info.id;
+        event.cookie = info.cookie;
+        event.note_id = event.port_index = event.channel = event.key = -1;
+        event.value = info.min_value + 0.3 * (info.max_value - info.min_value);
+        clap_input_events_t input{&event, [](const clap_input_events_t *) -> uint32_t { return 1; },
+            [](const clap_input_events_t *s, uint32_t) { return static_cast<const clap_event_header_t *>(s->ctx); }};
+        clap_output_events_t output{nullptr, [](const clap_output_events_t *, const clap_event_header_t *) { return true; }};
+        params->flush(plugin, &input, &output);
+        return true;
+    }
+};
+}
+
+void scanCLAP(NSString *path, NSMutableArray *results) {
+    auto factory = openFactory(path);
+    if (!factory) {
+        return;
+    }
+
+    for (unsigned i = 0; i < factory->get_plugin_count(factory); ++i) {
+        auto d = factory->get_plugin_descriptor(factory, i);
+        if (!d || !d->features) {
+            continue;
+        }
+
+        for (auto feature = d->features; *feature; ++feature) {
+            if (!strcmp(*feature, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT)) {
+                [results addObject:@{@"format":@"CLAP", @"key":@(d->id), @"name":@(d->name),
+                                     @"vendor":@(d->vendor ?: ""), @"path":path}];
+                break;
+            }
+        }
+    }
+}
+
+Instance createCLAP(NSString *path, NSString *key, double rate) {
+    auto factory = openFactory(path);
+    auto processor = std::make_unique<Clap>();
+    if (!factory || !processor->prepare(factory, key, rate)) {
+        return {};
+    }
+    return processor;
+}

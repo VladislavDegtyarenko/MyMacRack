@@ -12,6 +12,18 @@ final class Route {
     private var blockSize: UInt32 = 0
     private(set) var capturing = false
 
+    func connectHost(_ memory: UnsafeMutableRawPointer?) {
+        bridgeConnect(bridge, memory)
+    }
+
+    /** Give the output time to render the fade before changing the device format. */
+    func fadeAndSuspend() {
+        guard activeID != nil else { return }
+        bridgeFadeOut(bridge)
+        Thread.sleep(forTimeInterval: 0.01 + 2 * Double(blockSize) / outputRate)
+        suspend()
+    }
+
     /** Stop only playback while waiting for the same device to reconnect. */
     func suspend() {
         guard activeID != nil else { return }

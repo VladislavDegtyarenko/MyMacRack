@@ -21,7 +21,9 @@ struct AudioNotice: View {
             }
 
             if rack.hostFailed {
-                Text("The plug-in host stopped. Audio still passes through without effects.")
+                Text("The plug-in host stopped. Restart Tonebar to reload effects.")
+            } else if let issue = rack.hostIssue {
+                Text(issue)
             }
         }
         .font(.system(size: 12))

@@ -1,0 +1,359 @@
+#include "Processor.hpp"
+#include <pluginterfaces/base/ibstream.h>
+#include <pluginterfaces/gui/iplugview.h>
+#include <pluginterfaces/vst/ivstaudioprocessor.h>
+#include <pluginterfaces/vst/ivsteditcontroller.h>
+#include <pluginterfaces/vst/ivsthostapplication.h>
+#include <pluginterfaces/vst/ivstparameterchanges.h>
+
+namespace {
+using namespace Steinberg;
+using namespace Steinberg::Vst;
+
+/** Host-owned interfaces stay alive until their associated instance has terminated. */
+template<class Interface, const char *ID>
+struct HostObject : Interface {
+    uint32 addRef() override { return 1; }
+    uint32 release() override { return 1; }
+    tresult queryInterface(const TUID id, void **out) override {
+        if (!memcmp(id, ID, 16) || !memcmp(id, FUnknown_iid, 16)) {
+            *out = static_cast<Interface *>(this);
+            return kResultOk;
+        }
+
+        *out = nullptr;
+        return kNoInterface;
+    }
+};
+
+struct Memory : HostObject<IBStream, IBStream_iid> {
+    NSMutableData *data = [NSMutableData data];
+    int64 cursor = 0;
+    tresult read(void *buffer, int32 n, int32 *amount) override {
+        if (n < 0 || cursor > int64(data.length)) {
+            return kInvalidArgument;
+        }
+
+        auto count = std::min<int64>(n, data.length - cursor);
+        [data getBytes:buffer range:NSMakeRange(cursor, count)];
+        cursor += count;
+        if (amount) {
+            *amount = int32(count);
+        }
+        return count > 0 || !n ? kResultOk : kResultFalse;
+    }
+    tresult write(void *buffer, int32 n, int32 *amount) override {
+        if (n < 0 || cursor + n > 64 * 1024 * 1024) {
+            return kInvalidArgument;
+        }
+
+        data.length = std::max<NSUInteger>(data.length, cursor + n);
+        memcpy(static_cast<char *>(data.mutableBytes) + cursor, buffer, n);
+        cursor += n;
+        if (amount) {
+            *amount = n;
+        }
+        return kResultOk;
+    }
+    tresult seek(int64 pos, int32 mode, int64 *result) override {
+        int64 next = pos + (mode == kIBSeekCur ? cursor : mode == kIBSeekEnd ? int64(data.length) : 0);
+        if (next < 0 || next > 64 * 1024 * 1024) {
+            return kInvalidArgument;
+        }
+        cursor = next;
+        return tell(result);
+    }
+    tresult tell(int64 *result) override {
+        if (result) {
+            *result = cursor;
+        }
+        return kResultOk;
+    }
+};
+
+struct Host : HostObject<IHostApplication, IHostApplication_iid> {
+    tresult getName(String128 name) override {
+        memcpy(name, u"Tonebar", sizeof(u"Tonebar"));
+        return kResultOk;
+    }
+    tresult createInstance(TUID, TUID, void **object) override {
+        *object = nullptr;
+        return kNoInterface;
+    }
+};
+
+struct Point : HostObject<IParamValueQueue, IParamValueQueue_iid> {
+    ParamID id = 0;
+    ParamValue value = 0;
+    ParamID getParameterId() override { return id; }
+    int32 getPointCount() override { return 1; }
+    tresult getPoint(int32 index, int32 &offset, ParamValue &out) override {
+        offset = 0;
+        out = value;
+        return index == 0 ? kResultOk : kResultFalse;
+    }
+    tresult addPoint(int32, ParamValue, int32 &) override { return kNotImplemented; }
+};
+
+struct Changes : HostObject<IParameterChanges, IParameterChanges_iid> {
+    std::array<Point, 512> points;
+    int32 count = 0;
+    int32 getParameterCount() override { return count; }
+    IParamValueQueue *getParameterData(int32 n) override { return n >= 0 && n < count ? &points[n] : nullptr; }
+    IParamValueQueue *addParameterData(const ParamID &, int32 &) override { return nullptr; }
+};
+
+struct Handler : HostObject<IComponentHandler, IComponentHandler_iid> {
+    struct Parameter { ParamID id; std::atomic<double> pending{-1}; };
+    std::vector<std::unique_ptr<Parameter>> parameters;
+    Changes changes;
+    tresult beginEdit(ParamID) override { return kResultOk; }
+    tresult endEdit(ParamID) override { return kResultOk; }
+    tresult restartComponent(int32) override { return kResultOk; }
+    tresult performEdit(ParamID id, ParamValue value) override {
+        for (auto &p : parameters) {
+            if (p->id == id) {
+                p->pending.store(value);
+                return kResultOk;
+            }
+        }
+        return kResultFalse;
+    }
+
+    /** Coalesce UI edits before each audio block. No allocation on the processing thread. */
+    void collect() {
+        changes.count = 0;
+        for (auto &p : parameters) {
+            double value = p->pending.exchange(-1);
+            if (value >= 0) {
+                auto &point = changes.points[changes.count++];
+                point.id = p->id;
+                point.value = value;
+            }
+        }
+    }
+};
+
+/** bundleEntry initializes the macOS SDK module before its factory can be used. */
+IPluginFactory *openVST(NSString *path) {
+    auto bundle = module(path);
+    if (!bundle) {
+        return nullptr;
+    }
+
+    static NSMutableSet *initialized = [NSMutableSet set];
+    if (![initialized containsObject:path]) {
+        auto entry = reinterpret_cast<bool (*)(CFBundleRef)>(CFBundleGetFunctionPointerForName(bundle, CFSTR("bundleEntry")));
+        if (entry && !entry(bundle)) {
+            return nullptr;
+        }
+        [initialized addObject:path];
+    }
+
+    auto get = reinterpret_cast<IPluginFactory *(*)()>(CFBundleGetFunctionPointerForName(bundle, CFSTR("GetPluginFactory")));
+    return get ? get() : nullptr;
+}
+
+/** Preserve the class ID byte order used by the macOS factory. */
+NSString *classKey(const TUID id) {
+    return [[NSData dataWithBytes:id length:16] base64EncodedStringWithOptions:0];
+}
+
+struct VST : Processor {
+    Host host;
+    Handler handler;
+    IComponent *component = nullptr;
+    IAudioProcessor *processor = nullptr;
+    IEditController *controller = nullptr;
+    IPlugView *plugView = nullptr;
+    NSView *view = nil;
+    bool separate = false, active = false;
+    IConnectionPoint *a = nullptr, *b = nullptr;
+
+    ~VST() override {
+        if (plugView) {
+            plugView->removed();
+            plugView->release();
+        }
+        if (active) {
+            processor->setProcessing(false);
+            component->setActive(false);
+        }
+        if (a && b) {
+            a->disconnect(b);
+            b->disconnect(a);
+        }
+        if (a) {
+            a->release();
+        }
+        if (b) {
+            b->release();
+        }
+        if (controller) {
+            controller->setComponentHandler(nullptr);
+            if (separate) {
+                controller->terminate();
+            }
+            controller->release();
+        }
+        if (processor) {
+            processor->release();
+        }
+        if (component) {
+            component->terminate();
+            component->release();
+        }
+    }
+
+    bool prepare(IPluginFactory *factory, TUID id, double rate) {
+        if (factory->createInstance(id, IComponent_iid, (void **)&component) || !component ||
+            component->initialize(&host) || component->queryInterface(IAudioProcessor_iid, (void **)&processor)) {
+            return false;
+        }
+
+        if (component->queryInterface(IEditController_iid, (void **)&controller)) {
+            TUID cid{};
+            if (component->getControllerClassId(cid) ||
+                factory->createInstance(cid, IEditController_iid, (void **)&controller) ||
+                !controller || controller->initialize(&host)) {
+                return false;
+            }
+            separate = true;
+            component->queryInterface(IConnectionPoint_iid, (void **)&a);
+            controller->queryInterface(IConnectionPoint_iid, (void **)&b);
+            if (a && b) {
+                a->connect(b);
+                b->connect(a);
+            }
+        }
+
+        if (!controller || !processor) {
+            return false;
+        }
+
+        for (int i = 0; i < std::min(512, controller->getParameterCount()); ++i) {
+            ParameterInfo info{};
+            if (controller->getParameterInfo(i, info) == kResultOk) {
+                auto p = std::make_unique<Handler::Parameter>();
+                p->id = info.id;
+                handler.parameters.push_back(std::move(p));
+            }
+        }
+
+        controller->setComponentHandler(&handler);
+        Memory initial;
+        if (component->getState(&initial) == kResultOk) {
+            initial.cursor = 0;
+            controller->setComponentState(&initial);
+        }
+
+        SpeakerArrangement stereo = SpeakerArr::kStereo;
+        ProcessSetup setup{kRealtime, kSample32, int32(MAX_FRAMES), rate};
+        if (processor->setBusArrangements(&stereo, 1, &stereo, 1) || processor->setupProcessing(setup)) {
+            return false;
+        }
+
+        component->activateBus(kAudio, kInput, 0, true);
+        component->activateBus(kAudio, kOutput, 0, true);
+        active = component->setActive(true) == kResultOk;
+        return active && processor->setProcessing(true) == kResultOk;
+    }
+
+    bool render(StereoBuffer &input, StereoBuffer &output, unsigned frames) override {
+        AudioBusBuffers in, out;
+        in.numChannels = out.numChannels = 2;
+        in.channelBuffers32 = input.channels;
+        out.channelBuffers32 = output.channels;
+        ProcessData data;
+        data.processMode = kRealtime;
+        data.symbolicSampleSize = kSample32;
+        data.numSamples = frames;
+        data.numInputs = data.numOutputs = 1;
+        data.inputs = &in;
+        data.outputs = &out;
+        handler.collect();
+        data.inputParameterChanges = &handler.changes;
+        return processor->process(data) == kResultOk;
+    }
+
+    unsigned latency() override { return processor->getLatencySamples(); }
+    NSView *editor() override {
+        if (view) {
+            return view;
+        }
+
+        plugView = controller->createView(ViewType::kEditor);
+        ViewRect rect{};
+        if (!plugView || plugView->getSize(&rect)) {
+            return nil;
+        }
+
+        view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, rect.getWidth(), rect.getHeight())];
+        if (plugView->attached((__bridge void *)view, kPlatformTypeNSView)) {
+            view = nil;
+        }
+        return view;
+    }
+
+    NSData *save() override {
+        Memory stream;
+        return component->getState(&stream) ? nil : stream.data;
+    }
+
+    bool restore(NSData *data) override {
+        Memory stream;
+        stream.data = [data mutableCopy];
+        if (component->setState(&stream)) {
+            return false;
+        }
+        stream.cursor = 0;
+        controller->setComponentState(&stream);
+        return true;
+    }
+
+    bool changeParameter() override {
+        if (handler.parameters.empty()) {
+            return false;
+        }
+        auto id = handler.parameters[0]->id;
+        return !controller->setParamNormalized(id, 0.3) && !handler.performEdit(id, 0.3);
+    }
+};
+}
+
+void scanVST(NSString *path, NSMutableArray *results) {
+    auto factory = openVST(path);
+    if (!factory) {
+        return;
+    }
+    PFactoryInfo info{};
+    factory->getFactoryInfo(&info);
+    for (int i = 0; i < factory->countClasses(); ++i) {
+        PClassInfo d{};
+        if (!factory->getClassInfo(i, &d) && !strcmp(d.category, kVstAudioEffectClass)) {
+            [results addObject:@{@"format":@"VST3", @"key":classKey(d.cid), @"name":@(d.name),
+                                 @"vendor":@(info.vendor), @"path":path}];
+        }
+    }
+    factory->release();
+}
+
+Instance createVST(NSString *path, NSString *key, double rate) {
+    auto factory = openVST(path);
+    if (!factory) {
+        return {};
+    }
+    auto processor = std::make_unique<VST>();
+    TUID id{};
+    NSData *value = [[NSData alloc] initWithBase64EncodedString:key options:0];
+    bool ready = value.length == 16;
+    if (ready) {
+        [value getBytes:id length:16];
+        ready = processor->prepare(factory, id, rate);
+    }
+    factory->release();
+    if (!ready) {
+        return {};
+    }
+    return processor;
+}

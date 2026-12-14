@@ -49,29 +49,33 @@ struct OutputControls: View {
                     }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden)
                     .tint(Color.primary).accessibilityLabel("Output, \(rack.output.rawValue)")
-                    if rack.session != nil {
-                        Text(rack.live.selected == nil ? "Output unavailable" : "\(rateLabel(rack.device.rate))  ·  \(rack.device.buffer) samples")
+                    if rack.session != nil && rack.live.selected == nil {
+                        Text("Output unavailable")
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                             .lineLimit(1).minimumScaleFactor(0.9)
                     } else {
                         HStack(spacing: 8) {
                             Menu {
-                                ForEach([44_100, 48_000, 96_000], id: \.self) { rate in
-                                    Button(rateLabel(rate)) { rack.device.rate = rate }
+                                ForEach(rack.live.selected?.rates ?? [44_100, 48_000, 96_000], id: \.self) { rate in
+                                    Button(rateLabel(rate)) { changeFormat(rate: true, value: rate) }
                                 }
                             } label: {
                                 optionLabel(rateLabel(rack.device.rate))
                             }
                             .compactMenu().tint(Color.secondary).accessibilityLabel("Sample rate")
+                            .disabled(rack.live.selected?.rates.count == 1)
+                            .help(rack.live.selected?.rates.count == 1 ? "Sample rate is fixed on this output" : "Change sample rate")
                             Text("·").foregroundStyle(.secondary)
                             Menu {
-                                ForEach([64, 128, 256, 512, 1_024], id: \.self) { buffer in
-                                    Button("\(buffer) samples") { rack.device.buffer = buffer }
+                                ForEach(rack.live.selected?.buffers ?? [64, 128, 256, 512, 1_024], id: \.self) { buffer in
+                                    Button("\(buffer) samples") { changeFormat(rate: false, value: buffer) }
                                 }
                             } label: {
                                 optionLabel("\(rack.device.buffer) samples")
                             }
                             .compactMenu().tint(Color.secondary).accessibilityLabel("Buffer size")
+                            .disabled(rack.live.selected?.buffers.count == 1)
+                            .help(rack.live.selected?.buffers.count == 1 ? "Buffer size is fixed on this output" : "Change buffer size")
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -103,6 +107,16 @@ struct OutputControls: View {
         .padding(14)
         .background(scheme == .dark ? Color.white.opacity(0.055) : .white, in: RoundedRectangle(cornerRadius: 15))
         .overlay(RoundedRectangle(cornerRadius: 15).stroke(.primary.opacity(0.07), lineWidth: 0.7))
+    }
+
+    private func changeFormat(rate: Bool, value: Int) {
+        if let session = rack.session {
+            session.setFormat(rate: rate, value: value, for: rack.output.id)
+        } else if rate {
+            rack.device.rate = value
+        } else {
+            rack.device.buffer = value
+        }
     }
 
     /** Uses one fractional digit only for non-integer rates. */

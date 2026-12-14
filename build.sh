@@ -7,11 +7,16 @@ HOST="$APP/Contents/Helpers/TonebarChain"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers"
 cp Info.plist "$APP/Contents/"
 CXX_FLAGS=(-std=c++20 -mmacosx-version-min=14.2 -Wall -Wextra -O2)
-clang++ "${CXX_FLAGS[@]}" Helper/main.cpp -o "$HOST"
+mkdir -p "$APP/Contents/Resources"
+cp Vendor/clap/LICENSE "$APP/Contents/Resources/CLAP-LICENSE"
+cp Vendor/pluginterfaces/LICENSE.txt "$APP/Contents/Resources/VST3-LICENSE"
+clang++ "${CXX_FLAGS[@]}" -fobjc-arc -IVendor -Wno-deprecated-anon-enum-enum-conversion \
+    Helper/*.mm -framework Cocoa -framework AudioToolbox -o "$HOST"
 codesign --force --sign - --identifier local.tonebar.chain "$HOST"
 clang++ "${CXX_FLAGS[@]}" -c Sources/Audio/Bridge.cpp -o build/Bridge.o
+clang++ "${CXX_FLAGS[@]}" -c Sources/Audio/Transport.cpp -o build/Transport.o
 swiftc -O -module-cache-path build/Modules -target "$(uname -m)-apple-macosx14.2" -parse-as-library \
-    -import-objc-header Sources/Audio/Bridge.h Sources/*.swift Sources/Audio/*.swift build/Bridge.o \
+    -import-objc-header Sources/Audio/Bridge.h Sources/*.swift Sources/Audio/*.swift build/Bridge.o build/Transport.o \
     -lc++ -o "$APP/Contents/MacOS/Tonebar"
 codesign --force --sign - "$APP"
 codesign --verify --deep --strict "$APP"
