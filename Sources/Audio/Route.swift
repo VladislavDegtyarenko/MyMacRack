@@ -9,6 +9,9 @@ final class Route {
     private var activeID: AudioObjectID?
     private(set) var inputRate = 0.0
     private var outputRate = 0.0
+    var rmsMilliseconds = MeterReading.DEFAULT_RMS_MS {
+        didSet { applyWindow() }
+    }
     private var blockSize: UInt32 = 0
     private(set) var capturing = false
 
@@ -54,6 +57,7 @@ final class Route {
             outputRate = device.rate
             blockSize = device.buffer
             bridgeConfigure(bridge, rate, device.rate, max(tap.buffer, device.buffer))
+            applyWindow()
             try output.start()
             if !capturing {
                 try tap.start()
@@ -73,11 +77,20 @@ final class Route {
         }
     }
 
+    /** Apply the window before the first block and whenever the rate or duration changes. */
+    private func applyWindow() {
+        let frames = min(960_000, max(1, outputRate * rmsMilliseconds / 1000))
+        bridgeSetWindow(bridge, UInt32(frames.rounded()))
+    }
+
+    /** Discard only the meter history on the next render block. */
+    func resetMeters() {
+        bridgeResetMeters(bridge)
+    }
+
     /** Consume peaks and counters without copying audio to the control thread. */
-    func levels(milliseconds: Double) -> Levels {
-        let frames = min(960_000, max(1, outputRate * milliseconds / 1000))
-        bridgeSetWindow(bridge, UInt32(frames))
-        return bridgeRead(bridge)
+    func levels() -> Levels {
+        bridgeRead(bridge)
     }
 
     /** Stop the renderer before releasing macOS's direct playback path. */

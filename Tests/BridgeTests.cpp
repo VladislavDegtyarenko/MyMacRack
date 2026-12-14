@@ -29,7 +29,8 @@ Block render(Bridge *bridge) {
 int main() {
     auto bridge = bridgeCreate();
     bridgeConfigure(bridge, RATE, RATE, FRAMES);
-    bridgeSetWindow(bridge, 14400);
+    constexpr unsigned WINDOW_FRAMES = RATE * 700 / 1000;
+    bridgeSetWindow(bridge, WINDOW_FRAMES);
     Block tone{};
     Block silence{};
     for (unsigned i = 0; i < FRAMES; ++i) {
@@ -53,6 +54,42 @@ int main() {
     assert(fabs(20 * log10(levels.rms[0]) + 9.0309) < 0.001);
     assert(levels.peak[1] == 0.25 && bridgeRead(bridge).peak[0] == 0);
     puts("PASS stereo, 1000 blocks, wraparound, peak -6.02, RMS -9.03 dBFS");
+
+    // Render the last three queued tones while queuing silence for the first block after reset.
+    for (int i = 0; i < 3; ++i) {
+        capture(bridge, silence);
+        assert(render(bridge) == tone);
+    }
+
+    bridgeResetMeters(bridge);
+    auto pending = bridgeRead(bridge);
+    assert(pending.peak[0] == 0 && pending.rms[0] == 0 && pending.rms[1] == 0);
+    assert(pending.rendered == levels.rendered + 3 * FRAMES);
+    capture(bridge, silence);
+    assert(render(bridge) == silence);
+    auto reset = bridgeRead(bridge);
+    assert(!reset.underruns && reset.rendered == pending.rendered + FRAMES);
+    assert(reset.rms[0] == 0 && reset.rms[1] == 0 && reset.peak[0] == 0 && reset.peak[1] == 0);
+    puts("PASS meter reset discards prior samples without interrupting playback");
+
+    Block transient{};
+    transient[1] = 1;
+    capture(bridge, transient);
+    for (unsigned i = 0; i < 3; ++i) {
+        assert(render(bridge) == silence);
+        capture(bridge, silence);
+    }
+
+    assert(render(bridge) == transient);
+    for (unsigned i = 1; i < WINDOW_FRAMES / FRAMES; ++i) {
+        capture(bridge, silence);
+        assert(render(bridge) == silence);
+    }
+
+    assert(fabs(bridgeRead(bridge).rms[1] - sqrt(1.0 / WINDOW_FRAMES)) < 0.000001);
+    capture(bridge, silence);
+    assert(render(bridge) == silence && bridgeRead(bridge).rms[1] == 0);
+    puts("PASS transient expires after 700 ms at 48 kHz");
 
     bridgeSuspend(bridge);
     auto before = bridgeRead(bridge);

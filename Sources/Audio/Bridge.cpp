@@ -45,7 +45,8 @@ struct Bridge {
     std::atomic<uint64_t> written{PAUSED}, consumed{0}, rendered{0}, underruns{0}, overruns{0};
     std::atomic<uint64_t> captured{0};
     std::atomic<bool> invalidLayout{false};
-    std::atomic<unsigned> requestedWindow{14400};
+    std::atomic<unsigned> requestedWindow{1};
+    std::atomic<bool> resetPending{false};
     Channel channels[2];
     unsigned window = 0;
     unsigned headroom = 0;
@@ -57,6 +58,17 @@ struct Bridge {
     double rate = 0;
     float gain = 1;
     std::atomic<bool> fading{false};
+
+    /** Invalidate the history in constant time. The next block starts a fresh window. */
+    void clearMeters() {
+        window = 0;
+        for (auto &channel : channels) {
+            channel.peak.store(0);
+            channel.rms.store(0);
+        }
+
+        resetPending.store(false);
+    }
 };
 
 void bridgeConnect(Bridge *bridge, void *memory) {
@@ -93,23 +105,28 @@ void bridgeConfigure(Bridge *bridge, double inputRate, double outputRate, unsign
     bridge->headroom = std::clamp(blockSize * 2, 256u, CAPACITY / 4);
     bridge->phase = 0;
     bridge->primed = false;
-    bridge->window = 0;
-    for (auto &channel : bridge->channels) {
-        channel.peak.store(0);
-        channel.rms.store(0);
-    }
+    bridge->clearMeters();
 }
 
 void bridgeSetWindow(Bridge *bridge, unsigned frames) {
     bridge->requestedWindow.store(std::clamp(frames, 1u, MAX_WINDOW));
 }
 
+/** Only the render thread may discard an active rolling window. */
+void bridgeResetMeters(Bridge *bridge) {
+    bridge->resetPending.store(true);
+}
+
 Levels bridgeRead(Bridge *bridge) {
     Levels levels{};
-    for (int i = 0; i < 2; ++i) {
-        levels.peak[i] = bridge->channels[i].peak.exchange(0);
-        levels.rms[i] = bridge->channels[i].rms.load();
+    // Reads and reset requests share one control queue. Wait for the renderer to clear both channels.
+    if (!bridge->resetPending.load()) {
+        for (int i = 0; i < 2; ++i) {
+            levels.peak[i] = bridge->channels[i].peak.exchange(0);
+            levels.rms[i] = bridge->channels[i].rms.load();
+        }
     }
+
     levels.captured = bridge->captured.load();
     levels.rendered = bridge->rendered.load();
     levels.underruns = bridge->underruns.load();
@@ -180,6 +197,10 @@ OSStatus bridgeRender(void *context, AudioUnitRenderActionFlags *, const AudioTi
         buffer.mDataByteSize < frames * sizeof(Stereo)) {
         bridge.invalidLayout.store(true);
         return noErr;
+    }
+
+    if (bridge.resetPending.load()) {
+        bridge.clearMeters();
     }
 
     auto destination = static_cast<float *>(buffer.mData);

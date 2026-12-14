@@ -24,6 +24,7 @@ void bridgeDestroy(Bridge *);
 void bridgeSuspend(Bridge *);
 void bridgeConfigure(Bridge *, double inputRate, double outputRate, uint32_t blockSize);
 void bridgeSetWindow(Bridge *, uint32_t frames);
+void bridgeResetMeters(Bridge *);
 Levels bridgeRead(Bridge *);
 OSStatus bridgeCapture(AudioObjectID, const AudioTimeStamp *, const AudioBufferList *, const AudioTimeStamp *,
                        AudioBufferList *, const AudioTimeStamp *, void *);

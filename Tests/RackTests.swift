@@ -3,6 +3,16 @@ import Foundation
 @main enum RackTests {
     static func main() {
         let testRack = Rack()
+        precondition(testRack.rmsMilliseconds == 700)
+        testRack.levels[0].update(peak: 1, rms: 0.5, now: 1, hold: 2)
+        testRack.levels[1].update(peak: 0.5, rms: 0.2, now: 1, hold: 2)
+        precondition(testRack.levels[0].maximum > testRack.levels[1].maximum)
+        testRack.resetMeters()
+        for channel in testRack.levels {
+            precondition(channel.maximum == -.infinity && channel.held == -.infinity)
+            precondition(channel.rms == -.infinity && channel.peak == -.infinity)
+        }
+        print("PASS default 700 ms and stereo meter reset")
         testRack.effects = []
         var opened = [UUID]()
         for _ in 0..<2 {
@@ -11,7 +21,7 @@ import Foundation
         precondition(opened == testRack.effects.map(\.id) && Set(opened).count == 2)
         let ara = Plugin(name: "RX 11 Music Rebalance", format: "AU", key: "61756678724d4f31695a7470")
         testRack.add(ara) { _ in preconditionFailure("ARA must not open") }
-        precondition(testRack.effects.count == 2 && ara.restriction != nil)
+        precondition(testRack.effects.count == 2 && ara.restriction == "Unavailable for live system audio processing")
         precondition(Plugin(name: "RX 11 Voice De-noise", format: "AU", key: "61756678725a4431695a7470").restriction == nil)
         print("PASS open-on-add identity, duplicates and RX eligibility")
         let rack = Rack()

@@ -23,10 +23,16 @@ import Foundation
 
         var meter = MeterReading()
         meter.update(peak: 1, rms: 0.5, now: 0, hold: 2)
+        meter.update(peak: 0.1, rms: 0.05, now: 0.05, hold: 2)
+        precondition(meter.peak == -5 && meter.maximum == 0 && meter.held == 0)
         meter.update(peak: 0, rms: 0, now: 1.99, hold: 2)
         precondition(meter.held == 0 && meter.peak == -.infinity)
         meter.update(peak: 0, rms: 0, now: 2, hold: 2)
-        precondition(meter.held == -.infinity)
-        print("PASS peak hold expires at two seconds")
+        precondition(meter.held == -.infinity && meter.maximum == 0)
+        meter.update(peak: 1.25, rms: 0.5, now: 2.1, hold: 0)
+        let clipped = meter.peak
+        meter.update(peak: 0.25, rms: 0.2, now: 3, hold: 0)
+        precondition(clipped > 0 && meter.maximum == clipped && meter.held == meter.peak)
+        print("PASS immediate attack, timed release, two-second hold and independent peak maximum")
     }
 }

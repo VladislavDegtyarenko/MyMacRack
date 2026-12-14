@@ -66,7 +66,13 @@ struct PluginPicker: View {
                                 Text(plugin.name).lineLimit(1)
                                 Text(plugin.vendor).font(.caption).foregroundStyle(.secondary)
                                 if let reason = plugin.restriction {
-                                    Text(reason).font(.caption).fixedSize(horizontal: false, vertical: true)
+                                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                        Image(systemName: "exclamationmark.triangle.fill")
+                                            .foregroundStyle(.yellow.opacity(0.8))
+                                            .accessibilityHidden(true)
+                                        Text(reason).fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .font(.caption)
                                 }
                             }
                             Spacer()

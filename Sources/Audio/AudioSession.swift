@@ -24,7 +24,6 @@ final class AudioSession {
     private var selection = Selection()
     private var previousState: State?
     private var nextRefresh = 0.0
-    private var rms = 300.0
     private var lastMisses: UInt64 = 0
     private var lateSince: TimeInterval?
     private let lateWarning = "The effect chain is too slow. Increase the buffer or remove an effect."
@@ -36,7 +35,7 @@ final class AudioSession {
         self?.nextRefresh = 0
     }
     var onState: ((State) -> Void)?
-    var onLevels: ((Levels) -> Void)?
+    var onLevels: ((Levels?) -> Void)?
 
     func monitor() {
         for key in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice] {
@@ -162,7 +161,15 @@ final class AudioSession {
     }
 
     func setWindow(_ milliseconds: Double) {
-        queue.async { self.rms = milliseconds }
+        queue.async { self.route.rmsMilliseconds = milliseconds }
+    }
+
+    /** Order the reset with meter polling so pre-click peaks cannot reappear. */
+    func resetMeters() {
+        queue.async {
+            self.route.resetMeters()
+            self.onLevels?(nil)
+        }
     }
 
     private func refresh() {
@@ -237,7 +244,7 @@ final class AudioSession {
             return
         }
 
-        let levels = route.levels(milliseconds: rms)
+        let levels = route.levels()
         let inputStalled = capture.stalled(levels.captured, at: now)
         let outputStalled = playback.stalled(levels.rendered, at: now)
         if levels.invalidLayout || inputStalled || outputStalled {
@@ -277,7 +284,7 @@ final class AudioSession {
     /** Print only aggregate counters at the end of an explicit audio check. */
     func printDiagnostics() {
         queue.async {
-            let stats = self.route.levels(milliseconds: self.rms)
+            let stats = self.route.levels()
             print("Tap Hz", self.route.inputRate, "input frames", stats.captured, "output frames", stats.rendered,
                   "underruns", stats.underruns, "overruns", stats.overruns, "missed replies", stats.misses)
             fflush(stdout)

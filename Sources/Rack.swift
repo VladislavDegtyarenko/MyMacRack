@@ -31,7 +31,7 @@ struct Plugin: Hashable, Codable {
         switch (format, key) {
         case ("AU", "61756678724d4f31695a7470"), ("AU", "61756678725a5331695a7470"),
              ("VST3", "VlNUclpTMVJYIDExIFNwZQ=="):
-            return "Requires an ARA host with audio clips. Unavailable for live system audio."
+            return "Unavailable for live system audio processing"
         default:
             return nil
         }
@@ -159,7 +159,7 @@ enum SceneState: String, CaseIterable {
     var isAutoBypass = false
     var holdEnabled = true
     var holdSeconds = 2.0
-    var rmsMilliseconds = 300.0 {
+    var rmsMilliseconds = MeterReading.DEFAULT_RMS_MS {
         didSet { session?.setWindow(rmsMilliseconds) }
     }
     var isAnimating = true
@@ -186,6 +186,7 @@ enum SceneState: String, CaseIterable {
         session.onLevels = { [weak self] levels in
             DispatchQueue.main.async { self?.measure(levels) }
         }
+        session.setWindow(rmsMilliseconds)
         session.monitor()
     }
 
@@ -208,7 +209,22 @@ enum SceneState: String, CaseIterable {
         syncChain()
     }
 
-    private func measure(_ values: Levels) {
+    /** Reset both channels together without interrupting playback. */
+    func resetMeters() {
+        if let session {
+            session.resetMeters()
+        } else {
+            measure(nil)
+        }
+    }
+
+    /** A reset arrives after any readings already queued before the click. */
+    private func measure(_ values: Levels?) {
+        guard let values else {
+            levels = [MeterReading(), MeterReading()]
+            return
+        }
+
         let now = ProcessInfo.processInfo.systemUptime
         let hold = holdEnabled ? holdSeconds : 0
         levels[0].update(peak: values.peak.0, rms: values.rms.0, now: now, hold: hold)

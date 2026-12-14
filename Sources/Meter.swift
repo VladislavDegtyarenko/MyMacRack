@@ -30,7 +30,10 @@ struct Meter: View {
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(Color(red: 0.06, green: 0.075, blue: 0.09), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.07), lineWidth: 0.6))
-        .help("RMS / Peak / Peak Hold · Before volume")
+        .contentShape(Rectangle())
+        .onTapGesture { rack.resetMeters() }
+        .accessibilityAction(named: "Reset peak and RMS") { rack.resetMeters() }
+        .help("RMS / Peak / Peak Hold · Before volume\nClick to reset peak and RMS")
     }
 
     /** Expands the upper part of the scale for easier peak reading. */
@@ -47,7 +50,8 @@ struct Meter: View {
         let live = rack.session != nil
         let peak = live ? rack.levels[channel].peak : demoPeak
         let rms = live ? rack.levels[channel].rms : demoRMS
-        let isQuiet = live ? !peak.isFinite : rack.isSilent
+        let maximum = live ? rack.levels[channel].maximum : demoPeak
+        let isQuiet = live ? !maximum.isFinite : rack.isSilent
         let label = channel == 0 ? "L" : "R"
 
         return HStack(spacing: 8) {
@@ -72,13 +76,13 @@ struct Meter: View {
                 }
             }
             .frame(height: 10)
-            Text(isQuiet || peak < -99 ? "−∞" : String(format: "%.1f", peak))
-                .foregroundStyle(peak > 0 ? .red : .white)
+            Text(isQuiet || maximum < -99 ? "−∞" : String(format: "%.1f", maximum))
+                .foregroundStyle(maximum > 0 ? .red : .white)
                 .frame(width: 36, alignment: .trailing)
         }
         .font(.system(size: 11, weight: .medium, design: .monospaced))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label == "L" ? "Left channel" : "Right channel")
-        .accessibilityValue(isQuiet ? "Silent" : String(format: "Peak %.1f, RMS %.1f dBFS", peak, rms))
+        .accessibilityValue(isQuiet ? "Silent" : String(format: "Maximum peak %.1f, RMS %.1f dBFS", maximum, rms))
     }
 }
