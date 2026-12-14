@@ -1,0 +1,194 @@
+import SwiftUI
+
+@main @MainActor
+final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let rack = Rack()
+    private let panel = PanelWindow(contentRect: .zero, styleMask: [.borderless, .fullSizeContentView],
+                                    backing: .buffered, defer: false)
+    private var item: NSStatusItem!
+    private var windows = [String: NSWindow]()
+    private var panelOrigin = NSPoint.zero
+    private var outsideMonitor: Any?
+    private var localMonitor: Any?
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = Tonebar()
+        app.setActivationPolicy(.accessory)
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if let index = CommandLine.arguments.firstIndex(of: "--snapshots"),
+           CommandLine.arguments.indices.contains(index + 1) {
+            Snapshot.export(to: CommandLine.arguments[index + 1])
+            NSApp.terminate(nil)
+            return
+        }
+
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Tonebar Preview")
+        item.button?.action = #selector(togglePanel)
+        item.button?.target = self
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.hasShadow = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.delegate = self
+        panel.isReleasedWhenClosed = false
+        panel.title = "Tonebar Preview"
+        let height = (NSScreen.main?.visibleFrame.height ?? 850) - 24
+        let root = PanelView(rack: rack, openEditor: showEditor, settings: showSettings,
+                             closeUnused: closeUnusedEditors, maxHeight: height).tonebarTheme(rack)
+        let host = NSHostingView(rootView: root)
+        host.sizingOptions = [.preferredContentSize, .minSize, .maxSize]
+        panel.contentView = host
+        panel.setContentSize(host.fittingSize)
+        outsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            self?.hideIfUnpinned()
+        }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+            guard let self else { return event }
+            if event.type == .keyDown {
+                if event.keyCode == 53 && self.panel.isKeyWindow && self.panel.attachedSheet == nil {
+                    self.panel.orderOut(nil)
+                    return nil
+                }
+            } else if let window = event.window, self.windows.values.contains(window) {
+                self.hideIfUnpinned()
+            }
+            return event
+        }
+        // AppKit sets the status item's screen position after applicationDidFinishLaunching.
+        Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            if !panel.isVisible {
+                showPanel()
+            }
+        }
+        #if TEST_WINDOWS
+        Task { await checkWindows() }
+        #endif
+    }
+
+    @objc private func togglePanel() {
+        if NSApp.currentEvent?.type == .rightMouseUp {
+            let menu = NSMenu()
+            menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+            menu.addItem(withTitle: "Quit Tonebar", action: #selector(NSApp.terminate(_:)), keyEquivalent: "q")
+            item.menu = menu
+            item.button?.performClick(nil)
+            item.menu = nil
+        } else if panel.isVisible {
+            panel.orderOut(nil)
+        } else {
+            showPanel()
+        }
+    }
+
+    private func showPanel() {
+        guard let button = item.button?.window, let bounds = button.screen?.visibleFrame else { return }
+        let x = min(max(bounds.minX + 8, button.frame.midX - Layout.width / 2), bounds.maxX - Layout.width - 8)
+        panelOrigin = NSPoint(x: x, y: bounds.maxY - 5)
+        panel.setFrameTopLeftPoint(panelOrigin)
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        if let sender = notification.object as? NSWindow, sender === panel, panelOrigin != .zero {
+            panel.setFrameTopLeftPoint(panelOrigin)
+        }
+    }
+
+    private func hideIfUnpinned() {
+        if !rack.isPinned && panel.attachedSheet == nil {
+            panel.orderOut(nil)
+        }
+    }
+
+    @objc private func showSettings() {
+        showWindow("settings", title: "Tonebar Settings",
+                   content: Preferences(rack: rack, preview: showPanel).tonebarTheme(rack))
+    }
+
+    private func showEditor(_ effect: Effect) {
+        showWindow(effect.id.uuidString, title: "\(effect.plugin.rawValue) · Preview",
+                   content: Editor(rack: rack, id: effect.id).tonebarTheme(rack))
+    }
+
+    private func showWindow<Content: View>(_ key: String, title: String, content: Content) {
+        hideIfUnpinned()
+        if let window = windows[key] {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            }
+
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let window = NSWindow(contentViewController: NSHostingController(rootView: content))
+        window.title = title
+        window.styleMask = [.titled, .closable, .miniaturizable]
+        window.isReleasedWhenClosed = false
+        window.setContentSize(window.contentView?.fittingSize ?? .zero)
+        window.center()
+        let offset = CGFloat(windows.count % 5) * 28
+        window.setFrameOrigin(NSPoint(x: window.frame.minX + offset, y: window.frame.minY - offset))
+        windows[key] = window
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func closeUnusedEditors() {
+        let active = Set(rack.effects.map { $0.id.uuidString })
+        for key in Array(windows.keys) where key != "settings" && !active.contains(key) {
+            windows.removeValue(forKey: key)?.close()
+        }
+    }
+}
+
+#if TEST_WINDOWS
+extension Tonebar {
+    /** Exercise only this app's own windows and model, without system audio. */
+    private func checkWindows() async {
+        try? await Task.sleep(for: .milliseconds(300))
+        print("Panel", panel.isVisible, panel.frame, "status item", item.button!.window!.frame)
+        precondition(panel.isVisible && panel.frame.width == Layout.width)
+        rack.isPinned = true
+        for effect in rack.effects {
+            showEditor(effect)
+        }
+        try? await Task.sleep(for: .milliseconds(150))
+        print("Editors", windows.count, windows.values.map { $0.frame.size })
+        let first = rack.effects[0]
+        let editor = windows[first.id.uuidString]!
+        let initialPosition = editor.frame.origin
+        showEditor(first)
+        print("Reopen in place", windows.count == 3 && editor.frame.origin == initialPosition)
+        panel.orderOut(nil)
+        print("Independent windows", windows.values.allSatisfy(\.isVisible))
+        editor.close()
+        print("Close keeps effect", !editor.isVisible && rack.effects.count == 3)
+        showPanel()
+        rack.effects.removeLast()
+        try? await Task.sleep(for: .milliseconds(220))
+        precondition(windows.count == 2)
+        print("After removal", windows.count, panel.frame)
+        rack.scene = .missing
+        try? await Task.sleep(for: .milliseconds(220))
+        print("With notice", panel.frame)
+        rack.device.isGlobal = false
+        rack.scene = .normal
+        try? await Task.sleep(for: .milliseconds(200))
+        print("Empty", windows.count, panel.frame)
+        showSettings()
+        print("Settings", windows["settings"]!.frame)
+        NSApp.terminate(nil)
+    }
+}
+#endif

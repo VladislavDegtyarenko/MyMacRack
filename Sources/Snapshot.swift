@@ -1,0 +1,55 @@
+import SwiftUI
+
+@MainActor enum Snapshot {
+    /** Exports the actual AppKit views with fixed demo data for visual review. */
+    static func export(to path: String) {
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
+        let rack = Rack()
+        rack.isAnimating = false
+        rack.isPinned = true
+        let light = Rack()
+        light.isDark = false
+        light.isAnimating = false
+        light.isPinned = true
+        let pair = HStack(spacing: 28) {
+            PanelView(rack: rack).tonebarTheme(rack)
+            PanelView(rack: light).tonebarTheme(light)
+        }
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 7)
+        .padding(32)
+        .background(Color(red: 0.81, green: 0.84, blue: 0.86))
+        render(pair, to: folder.appendingPathComponent("Tonebar.png"))
+        for dark in [true, false] {
+            rack.isDark = dark
+            let name = dark ? "Dark" : "Light"
+            render(PanelView(rack: rack).tonebarTheme(rack), to: folder.appendingPathComponent("\(name).png"))
+        }
+        rack.isDark = true
+        rack.device.isGlobal = false
+        render(PanelView(rack: rack).tonebarTheme(rack), to: folder.appendingPathComponent("Empty.png"))
+        rack.device.isGlobal = true
+        render(Editor(rack: rack, id: rack.effects[0].id).tonebarTheme(rack), to: folder.appendingPathComponent("Editor.png"))
+        rack.isAnimating = true
+        render(Preferences(rack: rack, preview: {}).tonebarTheme(rack), to: folder.appendingPathComponent("Settings.png"))
+        rack.isAnimating = false
+        rack.scene = .missing
+        render(PanelView(rack: rack).tonebarTheme(rack), to: folder.appendingPathComponent("Missing.png"))
+    }
+
+    private static func render<Content: View>(_ root: Content, to url: URL) {
+        let view = NSHostingView(rootView: root)
+        let frame = CGRect(origin: .zero, size: view.fittingSize)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = view
+        view.frame = frame
+        view.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.12))
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        do {
+            try bitmap.representation(using: .png, properties: [:])?.write(to: url)
+        } catch {
+            print(error)
+        }
+    }
+}

@@ -1,0 +1,164 @@
+import Foundation
+import Observation
+
+enum Plugin: String, CaseIterable {
+    case equalizer = "FabFilter Pro-Q 4"
+    case compressor = "FabFilter Pro-C 3"
+    case reverb = "ValhallaSupermassive"
+    case filter = "Low Pass Filter"
+
+    var format: String {
+        switch self {
+        case .equalizer, .filter: "AU"
+        case .compressor: "CLAP"
+        case .reverb: "VST3"
+        }
+    }
+
+    var parameters: [String] {
+        switch self {
+        case .equalizer: ["Frequency", "Gain", "Bandwidth"]
+        case .compressor: ["Threshold", "Ratio", "Attack"]
+        case .reverb: ["Delay", "Warp", "Feedback"]
+        case .filter: ["Cutoff", "Resonance"]
+        }
+    }
+}
+
+struct Effect: Identifiable {
+    var id = UUID()
+    let plugin: Plugin
+    var wet = 1.0
+    var isBypassed = false
+    var parameters = [0.35, 0.62, 0.45]
+
+    /** Gives a pasted effect a separate editor and identity. */
+    func duplicate() -> Self {
+        var copy = self
+        copy.id = UUID()
+        return copy
+    }
+}
+
+enum Output: String, CaseIterable {
+    case speakers = "MacBook Pro Speakers"
+    case headphones = "AirPods Pro"
+    case interface = "USB Audio Interface"
+
+    var symbol: String {
+        switch self {
+        case .speakers: "laptopcomputer"
+        case .headphones: "airpodspro"
+        case .interface: "hifispeaker.2"
+        }
+    }
+}
+
+struct OutputState {
+    var isGlobal = true
+    var effects = [Effect]()
+    var volume = 0.68
+    var isMuted = false
+    var rate = 48_000
+    var buffer = 256
+}
+
+enum SceneState: String, CaseIterable {
+    case normal = "Ready"
+    case permission = "Allow system audio access"
+    case denied = "Audio access denied"
+    case disconnected = "Waiting for device"
+    case unsupported = "Sample rate unavailable"
+    case missing = "Plug-in unavailable"
+    case restarting = "Restarting effects"
+    case failed = "Recovery stopped"
+    case loading = "Loading effects"
+    case clipping = "Clipping"
+
+    var detail: String {
+        switch self {
+        case .permission: "Access is required to process audio."
+        case .denied: "System audio is playing without effects."
+        case .disconnected: "Muted until the selected output reconnects."
+        case .unsupported: "The previous rate is still active."
+        case .missing: "The selected effect could not load."
+        case .restarting: "Muted while restoring the last saved chain."
+        case .failed: "Muted after one unsuccessful restart."
+        case .loading: "Preparing the current chain."
+        case .normal, .clipping: ""
+        }
+    }
+}
+
+@Observable final class Rack {
+    static let sample = [
+        Effect(plugin: .equalizer),
+        Effect(plugin: .compressor, wet: 0.72),
+        Effect(plugin: .reverb, wet: 0.24)
+    ]
+
+    var outputs = Dictionary(uniqueKeysWithValues: Output.allCases.map { ($0, OutputState()) })
+    var output = Output.speakers
+    var followsSystem = true
+    var isPinned = false
+    var isDark = true
+    var scene = SceneState.normal
+    var isAutoBypass = false
+    var holdEnabled = true
+    var holdSeconds = 2.0
+    var rmsMilliseconds = 300.0
+    var isAnimating = true
+    var copied = [Effect]()
+    var presets = ["Music": sample, "Voice": Array(sample.prefix(2))]
+    private var shared = sample
+
+    var device: OutputState {
+        get { outputs[output]! }
+        set { outputs[output] = newValue }
+    }
+
+    var effects: [Effect] {
+        get { device.isGlobal ? shared : device.effects }
+        set {
+            if device.isGlobal {
+                shared = newValue
+            } else {
+                device.effects = newValue
+            }
+        }
+    }
+
+    var unavailableID: UUID? {
+        guard scene == .missing else { return nil }
+        return (effects.first { $0.plugin == .compressor } ?? effects.first)?.id
+    }
+
+    var isSilent: Bool {
+        switch scene {
+        case .normal, .unsupported, .clipping: false
+        case .missing: !isAutoBypass
+        default: true
+        }
+    }
+
+    /** Updates only the destination chain, never the clipboard or source preset. */
+    func insert(_ chain: [Effect], append: Bool = false) {
+        effects = (append ? effects : []) + chain.map { $0.duplicate() }
+        scene = .normal
+    }
+
+    /** Reorders a row by identity so duplicate plug-ins remain independent. */
+    func move(_ id: UUID, by offset: Int) {
+        guard let index = effects.firstIndex(where: { $0.id == id }) else { return }
+        let target = min(effects.count - 1, max(0, index + offset))
+        var reordered = effects
+        reordered.insert(reordered.remove(at: index), at: target)
+        effects = reordered
+    }
+
+    /** Applies an edit only while the matching instance is active. */
+    func update(_ id: UUID, edit: (inout Effect) -> Void) {
+        guard let index = effects.firstIndex(where: { $0.id == id }) else { return }
+        edit(&effects[index])
+    }
+}
