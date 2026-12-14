@@ -4,6 +4,10 @@ struct OutputControls: View {
     @Bindable var rack: Rack
     @Environment(\.colorScheme) private var scheme
 
+    private var volumeDisabled: Bool {
+        rack.session != nil && !rack.live.usesSoftware && rack.live.selected?.volume == nil
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 12) {
@@ -91,16 +95,41 @@ struct OutputControls: View {
                            label: rack.device.isMuted ? "Unmute" : "Mute", color: .primary) {
                     rack.device.isMuted.toggle()
                     rack.session?.setMuted(rack.device.isMuted, for: rack.output.id)
-                }.disabled(rack.session != nil && rack.live.selected?.isMuted == nil)
+                }.disabled(rack.session != nil && !rack.live.usesSoftware && (volumeDisabled || rack.live.selected?.isMuted == nil))
                 LevelSlider(value: Binding(get: { rack.device.volume }, set: {
                     rack.device.volume = $0
                     rack.session?.setVolume($0, for: rack.output.id)
                 }), label: "Volume", tint: Color.accent(scheme), thickness: 6)
-                    .disabled(rack.session != nil && rack.live.selected?.volume == nil)
-                    .opacity(rack.device.isMuted || (rack.session != nil && rack.live.selected?.volume == nil) ? 0.42 : 1)
-                Text(rack.session != nil && rack.live.selected?.volume == nil ? "N/A" : rack.device.isMuted ? "Mute" : rack.device.volume.formatted(.percent.precision(.fractionLength(0))))
+                    .disabled(volumeDisabled)
+                    .opacity(rack.device.isMuted || (volumeDisabled) ? 0.42 : 1)
+                Text(volumeDisabled ? "N/A" : rack.device.isMuted ? "Mute" : rack.device.volume.formatted(.percent.precision(.fractionLength(0))))
                     .font(.system(size: 13, weight: .medium)).monospacedDigit()
                     .frame(width: 40, alignment: .trailing)
+            }
+            if rack.live.usesSoftware {
+                HStack {
+                    Text(rack.keysUnavailable ? "Software volume · Slider only" : "Software volume · Keys active")
+                    Spacer()
+                    if rack.keysUnavailable {
+                        Button("Enable keys") {
+                            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+                            _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+                            rack.syncVolumeKeys()
+                        }
+                        .controlSize(.small)
+                        .help("Allow Tonebar in Privacy & Security > Accessibility, then retry.")
+                    }
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    rack.syncVolumeKeys()
+                }
+                Text("Stopping Tonebar restores full device output.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            } else if rack.live.selected?.volume == nil && rack.live.selected != nil {
+                Text("Enable audio to use software volume.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Meter(rack: rack)
         }

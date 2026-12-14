@@ -20,6 +20,7 @@ void transportUpdate(void *, uint64_t revision);
 void transportApprove(void *, uint64_t revision, uint32_t device);
 void bridgeDevice(Bridge *, uint32_t device);
 void bridgeConnect(Bridge *, void *);
+void bridgeVolume(Bridge *, float);
 void bridgeFadeOut(Bridge *);
 Bridge *bridgeCreate(void);
 void bridgeDestroy(Bridge *);

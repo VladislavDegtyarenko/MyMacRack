@@ -24,6 +24,30 @@ import Foundation
         precondition(automatic.resolve([speakers], current: 1, now: 3) == .use(speakers))
         print("PASS default, delayed disconnect, no fallback, UID restore, external selection")
 
+        var volume = SoftwareVolume()
+        for data in [0x10a00, 0x10a01, 0x10b00, 0x70a00, 0x70a01, 0x70b00] {
+            precondition(VolumeKey.handle(subtype: 8, data: data) { volume.apply($0) })
+        }
+
+        precondition(volume.level == 0.875 && volume.muted && volume.gain == 0)
+        precondition(!VolumeKey.handle(subtype: 8, data: 0x100a00) { _ in preconditionFailure() })
+        precondition(!VolumeKey.handle(subtype: 1, data: 0xa00) { _ in preconditionFailure() })
+        let saved = [speakers.output.id: OutputState(software: volume), phones.output.id: OutputState()]
+        let data = try! PropertyListEncoder().encode(saved)
+        let loaded = try! PropertyListDecoder().decode([String: OutputState].self, from: data)
+        precondition(loaded[speakers.output.id]?.software == volume && loaded[phones.output.id]?.software == nil)
+        precondition(VolumeKey.handle(subtype: 8, data: 0xa00) { volume.apply($0) })
+        precondition(!volume.muted && volume.level == 0.9375)
+        volume.apply(.mute)
+        volume.setLevel(0.5)
+        precondition(!volume.muted && volume.gain == 0.25)
+        for _ in 0..<20 {
+            volume.apply(.down)
+        }
+
+        precondition(volume.gain == 0)
+        print("PASS volume keys, repeats, mute, unrelated events and per-device persistence")
+
         var meter = MeterReading()
         meter.update(peak: 1, rms: 0.5, now: 0, hold: 2)
         meter.update(peak: 0.1, rms: 0.05, now: 0.05, hold: 2)

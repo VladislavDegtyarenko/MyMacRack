@@ -59,6 +59,8 @@ struct Bridge {
     uint32_t device = 0;
     double rate = 0;
     float gain = 1;
+    float volume = 1;
+    std::atomic<float> targetVolume{1};
     std::atomic<bool> fading{false};
 
     /** Invalidate the history in constant time. The next block starts a fresh window. */
@@ -82,6 +84,11 @@ void bridgeConnect(Bridge *bridge, void *memory) {
     bridge->link = static_cast<tonebar::Transport *>(memory);
 }
 
+/** Publish a bounded post-meter gain without blocking the render thread. */
+void bridgeVolume(Bridge *bridge, float value) {
+    bridge->targetVolume.store(std::isfinite(value) ? std::clamp(value, 0.f, 1.f) : 0.f);
+}
+
 void bridgeFadeOut(Bridge *bridge) {
     bridge->fading.store(true);
 }
@@ -98,6 +105,7 @@ void bridgeSuspend(Bridge *bridge) {
 void bridgeConfigure(Bridge *bridge, double inputRate, double outputRate, unsigned blockSize) {
     bridge->invalidLayout.store(false);
     bridge->rate = outputRate;
+    bridge->volume = bridge->targetVolume.load();
     bridge->sequence = 0;
     bridge->fading.store(false);
     if (bridge->link) {
@@ -300,8 +308,12 @@ OSStatus bridgeRender(void *context, AudioUnitRenderActionFlags *, const AudioTi
     }
 
     bool waiting = bridge.link && bridge.audibleRoute != bridge.link->route.load();
+    constexpr double RAMP_SECONDS = 0.005;
+    const float TARGET = bridge.targetVolume.load();
+    const float STEP = 1 / (bridge.rate * RAMP_SECONDS);
     float gainStep = waiting ? 0 : (bridge.fading.load() ? -1 : 1) / (bridge.rate * 0.005);
     for (unsigned i = 0; i < frames; ++i) {
+        bridge.volume += std::clamp(TARGET - bridge.volume, -STEP, STEP);
         bridge.gain = std::clamp(bridge.gain + gainStep, 0.f, 1.f);
         for (int c = 0; c < 2; ++c) {
             float &sample = destination[i * 2 + c];
@@ -311,7 +323,7 @@ OSStatus bridgeRender(void *context, AudioUnitRenderActionFlags *, const AudioTi
 
             peaks[c] = std::max(peaks[c], std::abs(sample));
             bridge.channels[c].measure(sample, window);
-            sample *= bridge.gain;
+            sample *= bridge.gain * bridge.volume;
         }
     }
 

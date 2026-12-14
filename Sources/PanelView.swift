@@ -21,7 +21,8 @@ struct PanelView: View {
     private var hasNotice: Bool { audioNotice || ![.normal, .clipping].contains(rack.scene) }
     private var listHeight: CGFloat {
         let needed = rack.effects.isEmpty ? 144 : CGFloat(rack.effects.count) * Layout.rowHeight + Layout.addHeight
-        return min(needed, max(50, maxHeight - (hasNotice ? 426 : 326)))
+        let volumeHeight: CGFloat = rack.live.usesSoftware ? 56 : (rack.live.software == nil ? 0 : 24)
+        return min(needed, max(50, maxHeight - volumeHeight - (hasNotice ? 426 : 326)))
     }
 
     var body: some View {

@@ -15,6 +15,10 @@ final class Route {
     private var blockSize: UInt32 = 0
     private(set) var capturing = false
 
+    func setGain(_ gain: Float) {
+        bridgeVolume(bridge, gain)
+    }
+
     func connectHost(_ memory: UnsafeMutableRawPointer?) {
         bridgeConnect(bridge, memory)
     }
@@ -36,8 +40,9 @@ final class Route {
     }
 
     /** Starts playback in silence before allowing macOS to suppress the direct signal. */
-    @discardableResult func connect(_ device: AudioDevice) throws -> Bool {
+    @discardableResult func connect(_ device: AudioDevice, gain: Float = 1) throws -> Bool {
         if activeID == device.object, outputRate == device.rate, blockSize == device.buffer, tap.rate == inputRate {
+            setGain(gain)
             return false
         }
 
@@ -56,6 +61,7 @@ final class Route {
             inputRate = rate
             outputRate = device.rate
             blockSize = device.buffer
+            setGain(gain)
             bridgeDevice(bridge, device.object)
             bridgeConfigure(bridge, rate, device.rate, max(tap.buffer, device.buffer))
             applyWindow()

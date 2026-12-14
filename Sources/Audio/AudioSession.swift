@@ -7,6 +7,8 @@ final class AudioSession {
         var devices = [AudioDevice]()
         var fixed: Output?
         var selected: AudioDevice?
+        var software: SoftwareVolume?
+        var usesSoftware: Bool { isOn && !waiting && software != nil }
         var isOn = false
         var waiting = false
         var issue: String?
@@ -40,12 +42,14 @@ final class AudioSession {
     var onState: ((State) -> Void)?
     var onLevels: ((Levels?) -> Void)?
 
+    private var volumes = [String: SoftwareVolume]()
     private var savedFormats = [String: (rate: Int, buffer: Int)]()
 
     func monitor(saved: Workspace? = nil) {
         // Capture stays muted until the matching device and chain revision are approved.
         state.isOn = saved?.enabled == true && hasTransport
         selection = Selection(fixed: saved?.fixed, restoring: true)
+        volumes = saved?.outputs.compactMapValues { $0.software } ?? [:]
         savedFormats = saved?.outputs.mapValues { ($0.rate, $0.buffer) } ?? [:]
         for key in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice] {
             var address = AudioObjectPropertyAddress(mSelector: key, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
@@ -120,17 +124,37 @@ final class AudioSession {
     }
 
     func setVolume(_ value: Double, for uid: String) {
-        adjust(uid) { try Devices.write($0, Devices.volume, Float(value), scope: Devices.outputScope) }
+        adjust(uid, software: { $0.setLevel(value) }) {
+            try Devices.write($0, Devices.volume, Float(value), scope: Devices.outputScope)
+        }
     }
 
     func setMuted(_ value: Bool, for uid: String) {
-        adjust(uid) { try Devices.write($0, Devices.mute, UInt32(value ? 1 : 0), scope: Devices.outputScope) }
+        adjust(uid, software: { $0.muted = value }) {
+            try Devices.write($0, Devices.mute, UInt32(value ? 1 : 0), scope: Devices.outputScope)
+        }
+    }
+
+    func press(_ key: VolumeKey, for uid: String) {
+        adjust(uid, software: { $0.apply(key) }, write: nil)
     }
 
     /** Avoid applying a pending slider event to a newly selected output. */
-    private func adjust(_ uid: String, write: @escaping (AudioObjectID) throws -> Void) {
+    private func adjust(_ uid: String, software: @escaping (inout SoftwareVolume) -> Void,
+                        write: ((AudioObjectID) throws -> Void)?) {
         queue.async {
             guard let device = self.state.selected, device.output.id == uid, device.object == Devices.current else { return }
+            if var value = self.state.software {
+                guard self.state.usesSoftware else { return }
+                software(&value)
+                self.volumes[uid] = value
+                self.state.software = value
+                self.route.setGain(value.gain)
+                self.publish()
+                return
+            }
+
+            guard let write else { return }
             do {
                 try write(device.object)
                 self.state.issue = nil
@@ -154,7 +178,7 @@ final class AudioSession {
                 if self.state.isOn {
                     guard let updated = Devices.list().first(where: { $0.output.id == uid }),
                           Devices.current == updated.object else { throw AudioFailure(message: "Output changed.") }
-                    try self.route.connect(updated)
+                    try self.route.connect(updated, gain: self.softwareVolume(updated)?.gain ?? 1)
                     self.capture = StreamMonitor()
                     self.playback = StreamMonitor()
                 }
@@ -181,6 +205,12 @@ final class AudioSession {
         }
     }
 
+    /** Reuse the saved attenuation only for a fixed-volume destination. */
+    private func softwareVolume(_ device: AudioDevice) -> SoftwareVolume? {
+        guard device.volume == nil else { return nil }
+        return volumes[device.output.id] ?? SoftwareVolume()
+    }
+
     private func refresh() {
         let now = ProcessInfo.processInfo.systemUptime
         nextRefresh = now + 0.5
@@ -189,6 +219,7 @@ final class AudioSession {
         state.fixed = selection.fixed
         state.waiting = true
         state.selected = nil
+        state.software = nil
         do {
             switch action {
             case .wait:
@@ -232,8 +263,9 @@ final class AudioSession {
 
                 restoreDeadline = nil
                 state.selected = device
+                state.software = softwareVolume(device)
                 state.waiting = false
-                if state.isOn, try route.connect(device) {
+                if state.isOn, try route.connect(device, gain: state.software?.gain ?? 1) {
                     // Start the watchdog after the system permission dialog has closed.
                     capture = StreamMonitor()
                     playback = StreamMonitor()

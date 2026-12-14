@@ -54,6 +54,21 @@ enum Devices {
         return value
     }
 
+    /** Some interfaces expose a readable but fixed main volume. */
+    private static func writableVolume(_ id: AudioObjectID) -> Float? {
+#if SIMULATE_FIXED_VOLUME
+        return nil
+#else
+        var address = AudioObjectPropertyAddress(mSelector: volume, mScope: outputScope, mElement: 0)
+        var writable = DarwinBoolean(false)
+        guard AudioObjectIsPropertySettable(id, &address, &writable) == noErr, writable.boolValue else {
+            return nil
+        }
+
+        return read(id, volume, Float(0), scope: outputScope)
+#endif
+    }
+
     /** Writes a scalar value only when the device allows it. */
     static func write<T: BitwiseCopyable>(_ id: AudioObjectID, _ key: UInt32, _ value: T,
                                           scope: UInt32 = kAudioObjectPropertyScopeGlobal) throws {
@@ -111,7 +126,7 @@ enum Devices {
             }
 
             return AudioDevice(output: Output(id: uid, rawValue: name, symbol: symbol), object: id,
-                               rate: rate, buffer: buffer, volume: read(id, volume, Float(0), scope: outputScope),
+                               rate: rate, buffer: buffer, volume: writableVolume(id),
                                isMuted: read(id, mute, UInt32(0), scope: outputScope).map { $0 != 0 },
                                rates: choices(id, rate: true, current: Int(rate)),
                                buffers: choices(id, rate: false, current: Int(buffer)))

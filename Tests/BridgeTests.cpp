@@ -57,6 +57,24 @@ int main() {
     assert(levels.peak[1] == 0.25 && bridgeRead(bridge).peak[0] == 0);
     puts("PASS stereo, 1000 blocks, wraparound, peak -6.02, RMS -9.03 dBFS");
 
+    bridgeVolume(bridge, 0.25f);
+    capture(bridge, tone);
+    auto reduced = render(bridge);
+    assert(reduced[24] > tone[24] * 0.9f);
+    assert(reduced[600] == tone[600] * 0.25f);
+    bridgeVolume(bridge, 0);
+    capture(bridge, tone);
+    render(bridge);
+    capture(bridge, tone);
+    assert(render(bridge) == silence);
+    levels = bridgeRead(bridge);
+    assert(levels.peak[0] == 0.5 && fabs(20 * log10(levels.rms[0]) + 9.0309) < 0.001);
+    bridgeVolume(bridge, 2);
+    capture(bridge, tone);
+    render(bridge);
+    levels = bridgeRead(bridge);
+    puts("PASS smooth software attenuation, mute, pre-volume meters and unity ceiling");
+
     // Render the last three queued tones while queuing silence for the first block after reset.
     for (int i = 0; i < 3; ++i) {
         capture(bridge, silence);

@@ -84,6 +84,7 @@ struct Effect: Identifiable, Equatable, Codable {
 struct OutputState: Codable, Equatable {
     var isGlobal = true
     var effects = [Effect]()
+    var software: SoftwareVolume?
     var volume = 0.68
     var isMuted = false
     var rate = 48_000
@@ -195,6 +196,22 @@ enum SceneState: String, CaseIterable {
         host?.update(effects, rate: Int(selected.rate.rounded()), device: selected.object, automatic: isAutoBypass, retry: retry)
     }
 
+    private let volumeKeys = VolumeKeys()
+    var keysUnavailable = false
+
+    /** Stop swallowing system keys as soon as direct or hardware playback resumes. */
+    func syncVolumeKeys() {
+        guard live.usesSoftware, let uid = live.selected?.output.id else {
+            volumeKeys.stop()
+            keysUnavailable = false
+            return
+        }
+
+        keysUnavailable = !volumeKeys.start { [weak self] key in
+            self?.session?.press(key, for: uid)
+        }
+    }
+
     var switching = false
     var output = Output.speakers
     var followsSystem = true
@@ -260,14 +277,21 @@ enum SceneState: String, CaseIterable {
         }
 
         live = state
+        syncVolumeKeys()
         followsSystem = state.fixed == nil
         output = state.selected?.output ?? state.fixed ?? .unavailable
         guard let selected = state.selected else { return }
         var values = device
         values.rate = Int(selected.rate.rounded())
         values.buffer = Int(selected.buffer)
-        values.volume = Double(selected.volume ?? 1)
-        values.isMuted = selected.isMuted ?? false
+        if let software = state.software {
+            values.software = software
+            values.volume = software.level
+            values.isMuted = software.muted
+        } else {
+            values.volume = Double(selected.volume ?? 1)
+            values.isMuted = selected.isMuted ?? false
+        }
         device = values
         syncChain()
     }
