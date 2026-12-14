@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-enum Theme: String, CaseIterable {
+enum Theme: String, CaseIterable, Codable {
     case system = "System"
     case light = "Light"
     case black = "Black"
@@ -65,7 +65,8 @@ struct Plugin: Hashable, Codable {
     }
 }
 
-struct Effect: Identifiable, Equatable {
+struct Effect: Identifiable, Equatable, Codable {
+    var state: Data?
     var id = UUID()
     let plugin: Plugin
     var wet = 1.0
@@ -80,7 +81,7 @@ struct Effect: Identifiable, Equatable {
     }
 }
 
-struct OutputState {
+struct OutputState: Codable, Equatable {
     var isGlobal = true
     var effects = [Effect]()
     var volume = 0.68
@@ -165,7 +166,10 @@ enum SceneState: String, CaseIterable {
     var isAnimating = true
     var copied = [Effect]()
     var presets = ["Music": sample, "Voice": Array(sample.prefix(2))]
-    private var shared = sample
+    var shared = sample
+    var saveIssue: String?
+    var stateIssue: String?
+    var resumeAudio = false
 
     var device: OutputState {
         get { outputs[output.id] ?? OutputState() }
@@ -173,13 +177,33 @@ enum SceneState: String, CaseIterable {
     }
 
     /** Replace design fixtures with live data before displaying the panel. */
-    func attach(_ session: AudioSession) {
+    func attach(_ session: AudioSession, saved: Workspace? = nil) {
         self.session = session
         output = .unavailable
-        outputs = [:]
-        shared = []
-        presets = [:]
+        outputs = saved?.outputs ?? [:]
+        shared = saved?.shared ?? []
+        presets = saved?.presets ?? [:]
+        copied = saved?.copied ?? []
+        if let saved {
+            live.fixed = saved.fixed
+            resumeAudio = saved.enabled
+            isPinned = saved.pinned
+            isAutoBypass = saved.autoBypass
+            holdEnabled = saved.holdEnabled
+            holdSeconds = saved.holdSeconds
+            rmsMilliseconds = saved.rms
+            theme = saved.theme
+        }
         isAnimating = false
+        // Avoid muting system audio during startup while the saved chain is still loading.
+        host?.onReady = { [weak self] in
+            guard let self, self.resumeAudio, self.live.selected != nil else { return }
+            self.resumeAudio = false
+            self.session?.enable(true)
+        }
+        host?.onMissingState = { [weak self] name in
+            self?.stateIssue = name.map { "Could not save settings for " + $0 + "." }
+        }
         session.onState = { [weak self] state in
             DispatchQueue.main.async { self?.apply(state) }
         }
@@ -187,7 +211,7 @@ enum SceneState: String, CaseIterable {
             DispatchQueue.main.async { self?.measure(levels) }
         }
         session.setWindow(rmsMilliseconds)
-        session.monitor()
+        session.monitor(saved: saved)
     }
 
     private func apply(_ state: AudioSession.State) {
@@ -262,6 +286,12 @@ enum SceneState: String, CaseIterable {
         let effect = Effect(plugin: plugin)
         effects.append(effect)
         openEditor(effect)
+    }
+
+    /** Freeze current editor changes before making an independent preset or clipboard copy. */
+    func captureChain() -> [Effect] {
+        host?.capture()
+        return effects.map { host?.savedEffect($0) ?? $0 }
     }
 
     /** Updates only the destination chain, never the clipboard or source preset. */

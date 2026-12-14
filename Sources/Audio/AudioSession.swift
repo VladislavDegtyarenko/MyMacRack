@@ -37,7 +37,11 @@ final class AudioSession {
     var onState: ((State) -> Void)?
     var onLevels: ((Levels?) -> Void)?
 
-    func monitor() {
+    private var savedFormats = [String: (rate: Int, buffer: Int)]()
+
+    func monitor(saved: Workspace? = nil) {
+        selection = Selection(fixed: saved?.fixed, restoring: true)
+        savedFormats = saved?.outputs.mapValues { ($0.rate, $0.buffer) } ?? [:]
         for key in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice] {
             var address = AudioObjectPropertyAddress(mSelector: key, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
             if AudioObjectAddPropertyListenerBlock(Devices.system, &address, queue, listener) == noErr {
@@ -195,7 +199,28 @@ final class AudioSession {
                     restoreDeadline = now + 3
                     try choose(device)
                 }
-            case .use(let device):
+            case .use(var device):
+                if let format = savedFormats.removeValue(forKey: device.output.id) {
+                    do {
+                        if device.rates.contains(format.rate), Int(device.rate) != format.rate {
+                            try Devices.applyFormat(device, rate: true, value: format.rate)
+                        }
+
+                        if device.buffers.contains(format.buffer), Int(device.buffer) != format.buffer {
+                            try Devices.applyFormat(device, rate: false, value: format.buffer)
+                        }
+                    } catch {
+                        state.issue = error.localizedDescription
+                    }
+
+                    guard let current = Devices.list().first(where: { $0.output.id == device.output.id }),
+                          current.object == Devices.current else {
+                        nextRefresh = 0
+                        return
+                    }
+                    device = current
+                }
+
                 if restoreDeadline != nil {
                     state.issue = nil
                 }

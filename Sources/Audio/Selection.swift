@@ -6,7 +6,8 @@ struct Selection {
     private(set) var waiting = false
     private var changedAt: TimeInterval?
 
-    init(fixed: Output? = nil) {
+    init(fixed: Output? = nil, restoring: Bool = false) {
+        waiting = restoring && fixed != nil
         self.fixed = fixed
     }
 

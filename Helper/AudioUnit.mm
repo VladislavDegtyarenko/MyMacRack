@@ -176,7 +176,7 @@ struct AU : Processor {
             size = sizeof(info);
             if (!AudioUnitGetProperty(unit, kAudioUnitProperty_ParameterInfo, 0, id, &info, &size) &&
                 (info.flags & kAudioUnitParameterFlag_IsWritable) && info.maxValue > info.minValue) {
-                return !AudioUnitSetParameter(unit, id, 0, 0, info.minValue + 0.3f * (info.maxValue - info.minValue), 0);
+                return !AudioUnitSetParameter(unit, id, 0, 0, info.maxValue, 0);
             }
         }
         return false;

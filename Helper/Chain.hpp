@@ -107,6 +107,18 @@ public:
     explicit Chain(tonebar::Transport *transport) : link(transport) {}
     ~Chain() { stop(); }
 
+    /** Capture native state on the plug-in main thread, never the render worker. */
+    NSDictionary *snapshot() {
+        NSMutableDictionary *states = [NSMutableDictionary dictionary];
+        for (auto &slot : slots) {
+            NSData *data = slot->plugin->save();
+            if (data) {
+                states[slot->id] = [data base64EncodedStringWithOptions:0];
+            }
+        }
+        return states;
+    }
+
     /** Preserve live instances and editor windows through reordering. */
     NSString *configure(NSDictionary *command) {
         NSArray *items = command[@"effects"];
@@ -140,6 +152,13 @@ public:
             if (!slot) {
                 slot = std::make_shared<Slot>();
                 slot->id = item[@"id"];
+                if (!state && item[@"state"]) {
+                    state = [[NSData alloc] initWithBase64EncodedString:item[@"state"] options:0];
+                    if (!state) {
+                        return @"Invalid saved plug-in state.";
+                    }
+                }
+
                 slot->plugin = instantiate(item[@"plugin"], hz);
                 if (!slot->plugin || (state && !slot->plugin->restore(state))) {
                     return [NSString stringWithFormat:@"Cannot load %@. Remove it to resume audio.", item[@"plugin"][@"name"]];

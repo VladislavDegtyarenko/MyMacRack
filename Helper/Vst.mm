@@ -356,17 +356,56 @@ struct VST : Processor {
 
     NSData *save() override {
         Memory stream;
-        return component->getState(&stream) ? nil : stream.data;
+        if (component->getState(&stream)) {
+            return nil;
+        }
+
+        NSMutableDictionary *parts = [@{@"processor":stream.data} mutableCopy];
+        Memory ui;
+        if (separate && !controller->getState(&ui) && ui.data.length) {
+            parts[@"controller"] = ui.data;
+        }
+
+        // Edits can still be queued when playback is off.
+        NSMutableDictionary *pending = [NSMutableDictionary dictionary];
+        for (auto &parameter : handler.parameters) {
+            double value = parameter->pending.load();
+            if (value >= 0) {
+                pending[@(parameter->id).stringValue] = @(value);
+            }
+        }
+        parts[@"pending"] = pending;
+        return [NSPropertyListSerialization dataWithPropertyList:parts format:NSPropertyListBinaryFormat_v1_0
+                                                          options:0 error:nil];
     }
 
     bool restore(NSData *data) override {
         Memory stream;
-        stream.data = [data mutableCopy];
+        NSDictionary *parts = [NSPropertyListSerialization propertyListWithData:data options:0 format:nil error:nil];
+        if (![parts isKindOfClass:NSDictionary.class] || ![parts[@"processor"] isKindOfClass:NSData.class]) {
+            return false;
+        }
+
+        stream.data = [parts[@"processor"] mutableCopy];
         if (component->setState(&stream)) {
             return false;
         }
         stream.cursor = 0;
         controller->setComponentState(&stream);
+        if (parts[@"controller"]) {
+            Memory ui;
+            ui.data = [parts[@"controller"] mutableCopy];
+            if (controller->setState(&ui)) {
+                return false;
+            }
+        }
+
+        for (NSString *key in parts[@"pending"]) {
+            auto id = ParamID(key.longLongValue);
+            double value = [parts[@"pending"][key] doubleValue];
+            controller->setParamNormalized(id, value);
+            handler.performEdit(id, value);
+        }
         return true;
     }
 

@@ -4,6 +4,8 @@ import SwiftUI
 final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let rack = Rack()
     private let chain = ChainHost()
+    private var store: WorkspaceStore?
+    private var autosave: Timer?
     private let panel = PanelWindow(contentRect: .zero, styleMask: [.borderless, .fullSizeContentView],
                                     backing: .buffered, defer: false)
     private var item: NSStatusItem!
@@ -27,6 +29,9 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
+        let theme = UserDefaults.standard.string(forKey: "theme")
+            ?? UserDefaults.standard.persistentDomain(forName: "local.tonebar.preview")?["theme"] as? String
+        rack.theme = Theme(rawValue: theme ?? "") ?? .system
         #if !TEST_WINDOWS
         guard NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
             .allSatisfy({ $0.processIdentifier == getpid() }) else {
@@ -44,16 +49,33 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         rack.catalog = PluginCatalog.saved
-        rack.attach(AudioSession(transport: chain.memory))
+        var saved: Workspace?
+        if !CommandLine.arguments.contains("--check-plugins") && !CommandLine.arguments.contains("--check-audio") {
+            let storage = WorkspaceStore()
+            do {
+                saved = try storage.load()
+                store = storage
+            } catch {
+                rack.saveIssue = "Cannot read the saved session. Autosave is paused to protect it."
+            }
+        }
+
+        rack.attach(AudioSession(transport: chain.memory), saved: saved)
+        if store != nil {
+            chain.onSnapshot = { [weak self] in self?.save() }
+            autosave = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    self?.save()
+                    self?.chain.capture(wait: false)
+                }
+            }
+        }
         if CommandLine.arguments.contains("--check-plugins") {
             Task { await checkPlugins() }
         } else if CommandLine.arguments.contains("--check-audio") {
             Task { await checkAudio() }
         }
         #endif
-        let theme = UserDefaults.standard.string(forKey: "theme")
-            ?? UserDefaults.standard.persistentDomain(forName: "local.tonebar.preview")?["theme"] as? String
-        rack.theme = Theme(rawValue: theme ?? "") ?? .system
         applyTheme(rack.theme)
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Tonebar")
@@ -101,8 +123,20 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         #endif
     }
 
+    /** Save UI settings even if the helper has stopped responding. */
+    private func save(wait: Bool = false) {
+        store?.save(Workspace(rack), wait: wait) { [weak self] in
+            self?.rack.saveIssue = "Cannot save Tonebar settings. Check available disk space."
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        autosave?.invalidate()
         rack.session?.close()
+        if store != nil {
+            chain.capture()
+            save(wait: true)
+        }
         chain.stop()
     }
 

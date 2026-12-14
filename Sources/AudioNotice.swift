@@ -20,6 +20,10 @@ struct AudioNotice: View {
                 Text(rack.live.isOn ? "Waiting for the selected output. Playback is paused." : "Select an available output.")
             }
 
+            if let issue = rack.saveIssue ?? rack.stateIssue {
+                Text(issue)
+            }
+
             if rack.hostFailed {
                 Text("The plug-in host stopped. Restart Tonebar to reload effects.")
             } else if let issue = rack.hostIssue {

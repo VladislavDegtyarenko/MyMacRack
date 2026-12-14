@@ -1,7 +1,40 @@
 import Foundation
 
 @main enum RackTests {
-    static func main() {
+    /** Round-trip two independent instances and the inactive device chain through a new store. */
+    static func checkPersistence() throws {
+        let rack = Rack()
+        rack.effects = [Effect(state: Data([1, 2]), plugin: .equalizer, wet: 0.3),
+                        Effect(state: Data([3, 4]), plugin: .equalizer, isBypassed: true)]
+        rack.copied = rack.captureChain()
+        rack.presets["Night"] = rack.copied
+        rack.device.isGlobal = false
+        rack.insert(rack.copied)
+        rack.effects[0].state = Data([5])
+        rack.live.fixed = rack.output
+        rack.live.isOn = true
+        rack.isPinned = true
+        rack.rmsMilliseconds = 850
+        rack.theme = .black
+        rack.holdEnabled = false
+        rack.holdSeconds = 4.5
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = WorkspaceStore(url: file)
+        store.save(Workspace(rack)) { preconditionFailure("Cannot save") }
+        rack.effects.reverse()
+        let final = Workspace(rack)
+        store.save(final, wait: true) { preconditionFailure("Cannot flush") }
+        let loaded = try WorkspaceStore(url: file).load()
+        precondition(loaded == final)
+        precondition(loaded?.shared.first?.state == Data([1, 2]))
+        precondition(loaded?.outputs[rack.output.id]?.effects.last?.state == Data([5]))
+        precondition(loaded?.presets["Night"]?.first?.state == Data([1, 2]))
+        print("PASS independent snapshots, presets, clipboard, settings and ordered writes")
+    }
+
+    static func main() throws {
+        try checkPersistence()
         let testRack = Rack()
         precondition(testRack.rmsMilliseconds == 700)
         testRack.levels[0].update(peak: 1, rms: 0.5, now: 1, hold: 2)

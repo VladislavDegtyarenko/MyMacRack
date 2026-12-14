@@ -15,7 +15,7 @@ struct PanelView: View {
 
     private var accent: Color { Color.accent(scheme) }
     private var audioNotice: Bool {
-        rack.session != nil && (rack.live.waiting || rack.live.issue != nil || rack.hostFailed || rack.hostIssue != nil)
+        rack.session != nil && (rack.live.waiting || rack.live.issue != nil || rack.hostFailed || rack.hostIssue != nil || rack.saveIssue != nil || rack.stateIssue != nil)
     }
 
     private var hasNotice: Bool { audioNotice || ![.normal, .clipping].contains(rack.scene) }
@@ -46,7 +46,7 @@ struct PanelView: View {
             TextField("Preset name", text: $presetName)
             Button("Cancel", role: .cancel) {}
             Button(rack.presets[presetName] == nil ? "Save" : "Replace") {
-                rack.presets[presetName] = rack.effects
+                rack.presets[presetName] = rack.captureChain()
             }.disabled(presetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         } message: { Text("Save an independent copy of the active chain.") }
         .alert("Paste into \(rack.device.isGlobal ? "Global" : rack.output.rawValue)?", isPresented: $isPasting) {
@@ -109,11 +109,11 @@ struct PanelView: View {
                     Text("Presets")
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
                 }.font(.system(size: 12, weight: .medium))
-            }.compactMenu().disabled(rack.session != nil)
+            }.compactMenu().disabled(rack.session != nil && rack.output.id.isEmpty)
             Divider().frame(height: 15).padding(.horizontal, 3)
             IconButton(symbol: didCopy ? "checkmark" : "doc.on.doc", label: "Copy Chain",
                        color: didCopy ? accent : .secondary) {
-                rack.copied = rack.effects
+                rack.copied = rack.captureChain()
                 didCopy = true
                 Task {
                     try? await Task.sleep(for: .seconds(1))

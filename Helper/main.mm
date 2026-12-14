@@ -62,6 +62,11 @@ int main(int argc, char **argv) {
                         continue;
                     }
                     dispatch_sync(dispatch_get_main_queue(), ^{
+                        if (command[@"snapshot"]) {
+                            sendMessage(@{@"snapshot":command[@"snapshot"], @"states":chain->snapshot()});
+                            return;
+                        }
+
                         // Auto-open must not replace a failed load with a generic editor error.
                         if (!command[@"open"]) {
                             failure = chain->configure(command);

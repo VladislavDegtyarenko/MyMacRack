@@ -14,7 +14,7 @@ struct AudioFailure: LocalizedError {
     }
 }
 
-struct Output: Hashable, Identifiable {
+struct Output: Hashable, Identifiable, Codable {
     let id: String
     let rawValue: String
     let symbol: String

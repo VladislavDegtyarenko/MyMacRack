@@ -19,6 +19,7 @@ struct EngineControl: View {
 
     var body: some View {
         Button {
+            rack.resumeAudio = false
             rack.switching = true
             rack.session?.enable(!rack.live.isOn)
         } label: {
