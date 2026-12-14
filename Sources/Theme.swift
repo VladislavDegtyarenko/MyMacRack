@@ -3,6 +3,7 @@ import SwiftUI
 enum Layout {
     static let width: CGFloat = 392
     static let rowHeight: CGFloat = 78
+    static let addHeight: CGFloat = 44
     static let radius: CGFloat = 21
 }
 

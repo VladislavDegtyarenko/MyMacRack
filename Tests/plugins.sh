@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 mkdir -p build
 ./build.sh
 clang++ -std=c++20 -mmacosx-version-min=14.2 -fobjc-arc -IVendor -Wno-deprecated-anon-enum-enum-conversion \
-    -O2 Helper/{AudioUnit,Clap,Vst}.mm Tests/PluginCheck.mm -framework AudioToolbox -framework Cocoa -o build/PluginCheck
+    -O2 Helper/{AudioUnit,Clap,Vst,EditorWindow}.mm Tests/PluginCheck.mm -framework AudioToolbox -framework Cocoa -o build/PluginCheck
 for format in AU CLAP VST3; do
     build/PluginCheck "$format"
 done

@@ -1,4 +1,4 @@
-#include "../Helper/Processor.hpp"
+#include "../Helper/Chain.hpp"
 
 int main(int argc, char **argv) {
     @autoreleasepool {
@@ -21,7 +21,9 @@ int main(int argc, char **argv) {
             }
 
             NSLog(@"Testing %@", desc);
-            auto plugin = instantiate(desc, 44100);
+            Slot slot;
+            auto &plugin = slot.plugin;
+            plugin = instantiate(desc, 44100);
             if (!plugin) {
                 return 2;
             }
@@ -49,24 +51,24 @@ int main(int argc, char **argv) {
             bool restored = state.length && plugin->restore(state);
             NSLog(@"Signal %.2f latency %u state %lu changed %d restored %d", sum, plugin->latency(),
                   (unsigned long)state.length, changed, restored);
-            NSView *view = plugin->editor();
-            if (!view) {
+            if (!slot.open(desc[@"name"])) {
                 return 4;
             }
 
-            auto window = [[NSWindow alloc] initWithContentRect:view.frame styleMask:NSWindowStyleMaskTitled |
-                NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
-            window.releasedWhenClosed = NO;
-            window.contentView = view;
-            [window center];
-            [window orderFront:nil];
+            auto window = slot.window;
             for (int i = 0; i < 12; ++i) {
                 plugin->idle();
                 [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
             }
+
+            auto view = plugin->editor();
             NSLog(@"Editor %@", NSStringFromSize(view.frame.size));
-            [window close];
-            window.contentView = nil;
+            [window performClose:nil];
+            if (window.visible || !slot.open(desc[@"name"]) || !slot.open(desc[@"name"]) ||
+                slot.window != window || !window.visible || !window.onActiveSpace ||
+                !NSEqualSizes(window.contentView.bounds.size, view.frame.size)) {
+                return 6;
+            }
             return sum > 0 && std::isfinite(sum) && changed && restored && view.frame.size.width > 0 ? 0 : 5;
         }
         return 1;

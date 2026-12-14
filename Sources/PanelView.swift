@@ -14,16 +14,20 @@ struct PanelView: View {
     @State private var didCopy = false
 
     private var accent: Color { Color.accent(scheme) }
-    private var hasNotice: Bool { ![.normal, .clipping].contains(rack.scene) }
+    private var audioNotice: Bool {
+        rack.session != nil && (rack.live.waiting || rack.live.issue != nil || rack.hostFailed || rack.hostIssue != nil)
+    }
+
+    private var hasNotice: Bool { audioNotice || ![.normal, .clipping].contains(rack.scene) }
     private var listHeight: CGFloat {
-        let needed = CGFloat(max(2, rack.effects.count)) * Layout.rowHeight
-        return min(needed, max(50, maxHeight - (hasNotice ? 470 : 370)))
+        let needed = rack.effects.isEmpty ? 144 : CGFloat(rack.effects.count) * Layout.rowHeight + Layout.addHeight
+        return min(needed, max(50, maxHeight - (hasNotice ? 426 : 326)))
     }
 
     var body: some View {
         VStack(spacing: 0) {
             header.padding(.bottom, 12)
-            if rack.session != nil && (rack.live.waiting || rack.live.issue != nil || rack.hostFailed || rack.hostIssue != nil) {
+            if audioNotice {
                 AudioNotice(rack: rack).padding(.bottom, 10)
             } else if hasNotice {
                 Notice(rack: rack, settings: settings).padding(.bottom, 10)
@@ -31,11 +35,6 @@ struct PanelView: View {
             OutputControls(rack: rack)
             chainToolbar.padding(.top, 16).padding(.bottom, 10)
             effectList
-            if rack.session != nil {
-                PluginPicker(rack: rack).padding(.top, 10).disabled(rack.hostFailed || rack.live.selected == nil)
-            } else {
-                addMenu.padding(.top, 10)
-            }
         }
         .padding(14).frame(width: Layout.width)
         .background(scheme == .dark ? Color.ink : Color.paper)
@@ -134,11 +133,7 @@ struct PanelView: View {
     private var effectList: some View {
         Group {
             if rack.effects.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "waveform.path").font(.system(size: 26)).foregroundStyle(.secondary)
-                    Text("No effects").font(.headline)
-                    Text("Add an effect or paste a chain.").font(.system(size: 12)).foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity)
+                PluginPicker(rack: rack, openEditor: openEditor)
             } else {
                 EffectList(rack: rack, openEditor: openEditor)
             }
@@ -147,20 +142,5 @@ struct PanelView: View {
         .background(scheme == .dark ? .white.opacity(0.055) : .white, in: RoundedRectangle(cornerRadius: 14))
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.07)))
-    }
-
-    private var addMenu: some View {
-        Menu {
-            ForEach(Plugin.allCases, id: \.self) { plugin in
-                Button("\(plugin.rawValue)  ·  \(plugin.format)") { rack.effects.append(Effect(plugin: plugin)) }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "plus").fontWeight(.semibold)
-                Text("Add Effect").fontWeight(.semibold)
-            }.foregroundStyle(accent)
-        }.menuStyle(.borderlessButton).menuIndicator(.hidden)
-            .frame(maxWidth: .infinity, minHeight: 34)
-            .background(accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
     }
 }

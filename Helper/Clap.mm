@@ -37,14 +37,41 @@ struct Clap : Processor {
     StereoBuffer sidechain;
     unsigned inputs = 1;
     unsigned sideChannels = 2;
-    clap_host_t host{CLAP_VERSION, this, "Tonebar", "Tonebar", "", "0.3",
-        [](const clap_host_t *, const char *) -> const void * { return nullptr; },
+    std::atomic<uint64_t> requestedSize{0};
+
+    /** CLAP may request a new editor size from a non-UI thread. */
+    static bool requestResize(const clap_host_t *h, uint32_t width, uint32_t height) {
+        if (width < 2 || height < 2) {
+            return false;
+        }
+
+        auto self = static_cast<Clap *>(h->host_data);
+        if (NSThread.isMainThread && self->view) {
+            [self->view setFrameSize:NSMakeSize(width, height)];
+        } else {
+            self->requestedSize.store((uint64_t(width) << 32) | height);
+        }
+        return true;
+    }
+
+    /** Provide the host-side embedded window callbacks. */
+    static const void *extension(const clap_host_t *, const char *name) {
+        static const clap_host_gui_t callbacks{
+            [](const clap_host_t *) {}, requestResize,
+            [](const clap_host_t *) { return false; },
+            [](const clap_host_t *) { return false; },
+            [](const clap_host_t *, bool) {}
+        };
+        return !strcmp(name, CLAP_EXT_GUI) ? &callbacks : nullptr;
+    }
+
+    clap_host_t host{CLAP_VERSION, this, "Tonebar", "Tonebar", "", "0.4",
+        extension,
         [](const clap_host_t *) {}, [](const clap_host_t *) {},
         [](const clap_host_t *h) { static_cast<Clap *>(h->host_data)->needsCallback.store(true); }};
 
     ~Clap() override {
         if (view) {
-            gui->hide(plugin);
             gui->destroy(plugin);
         }
 
@@ -62,6 +89,11 @@ struct Clap : Processor {
     }
 
     void idle() override {
+        uint64_t size = requestedSize.exchange(0);
+        if (size && view) {
+            [view setFrameSize:NSMakeSize(size >> 32, uint32_t(size))];
+        }
+
         if (needsCallback.exchange(false)) {
             plugin->on_main_thread(plugin);
         }
@@ -136,11 +168,27 @@ struct Clap : Processor {
         clap_window_t parent{};
         parent.api = CLAP_WINDOW_API_COCOA;
         parent.cocoa = (__bridge void *)view;
-        if (!gui->set_parent(plugin, &parent) || !gui->show(plugin)) {
+        if (!gui->set_parent(plugin, &parent)) {
             gui->destroy(plugin);
             view = nil;
         }
         return view;
+    }
+
+    bool showEditor() override { return gui->show(plugin); }
+    void hideEditor() override { gui->hide(plugin); }
+    bool canResize() override { return gui && gui->can_resize(plugin); }
+
+    NSSize adjustSize(NSSize size) override {
+        uint32_t width = uint32_t(size.width);
+        uint32_t height = uint32_t(size.height);
+        return gui->adjust_size(plugin, &width, &height) ? NSMakeSize(width, height) : view.frame.size;
+    }
+
+    void resizeEditor(NSSize size) override {
+        if (gui->set_size(plugin, uint32_t(size.width), uint32_t(size.height))) {
+            [view setFrameSize:size];
+        }
     }
 
     NSData *save() override {

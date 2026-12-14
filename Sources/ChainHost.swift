@@ -4,6 +4,7 @@ import Foundation
 final class ChainHost {
     static var executable: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/TonebarChain") }
     private let process = Process()
+    var editorPID: pid_t? { process.isRunning ? process.processIdentifier : nil }
     private let commands = Pipe()
     private let replies = Pipe()
     private let queue = DispatchQueue(label: "local.tonebar.commands")

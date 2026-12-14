@@ -1,4 +1,5 @@
 #include "Processor.hpp"
+#include "VstMessages.hpp"
 #include <pluginterfaces/base/ibstream.h>
 #include <pluginterfaces/gui/iplugview.h>
 #include <pluginterfaces/vst/ivstaudioprocessor.h>
@@ -76,9 +77,20 @@ struct Host : HostObject<IHostApplication, IHostApplication_iid> {
         memcpy(name, u"Tonebar", sizeof(u"Tonebar"));
         return kResultOk;
     }
-    tresult createInstance(TUID, TUID, void **object) override {
+    tresult createInstance(TUID cid, TUID iid, void **object) override {
         *object = nullptr;
-        return kNoInterface;
+        FUnknown *instance = nullptr;
+        if (!memcmp(cid, IMessage_iid, 16)) {
+            instance = new tonebar::vst::Message;
+        } else if (!memcmp(cid, IAttributeList_iid, 16)) {
+            instance = new tonebar::vst::Attributes;
+        } else {
+            return kNoInterface;
+        }
+
+        auto result = instance->queryInterface(iid, object);
+        instance->release();
+        return result;
     }
 };
 
@@ -159,7 +171,20 @@ NSString *classKey(const TUID id) {
     return [[NSData dataWithBytes:id length:16] base64EncodedStringWithOptions:0];
 }
 
+struct EditorFrame : HostObject<IPlugFrame, IPlugFrame_iid> {
+    NSView *container = nil;
+    tresult resizeView(IPlugView *editor, ViewRect *rect) override {
+        if (!container || !editor || !rect || rect->getWidth() < 2 || rect->getHeight() < 2) {
+            return kInvalidArgument;
+        }
+
+        [container setFrameSize:NSMakeSize(rect->getWidth(), rect->getHeight())];
+        return editor->onSize(rect);
+    }
+};
+
 struct VST : Processor {
+    EditorFrame frame;
     Host host;
     Handler handler;
     IComponent *component = nullptr;
@@ -172,6 +197,7 @@ struct VST : Processor {
 
     ~VST() override {
         if (plugView) {
+            plugView->setFrame(nullptr);
             plugView->removed();
             plugView->release();
         }
@@ -256,7 +282,13 @@ struct VST : Processor {
         component->activateBus(kAudio, kInput, 0, true);
         component->activateBus(kAudio, kOutput, 0, true);
         active = component->setActive(true) == kResultOk;
-        return active && processor->setProcessing(true) == kResultOk;
+        if (!active) {
+            return false;
+        }
+
+        // RX 11 accepts realtime setup but does not implement the optional processing notification.
+        auto status = processor->setProcessing(true);
+        return status == kResultOk || status == kNotImplemented;
     }
 
     bool render(StereoBuffer &input, StereoBuffer &output, unsigned frames) override {
@@ -284,15 +316,42 @@ struct VST : Processor {
 
         plugView = controller->createView(ViewType::kEditor);
         ViewRect rect{};
-        if (!plugView || plugView->getSize(&rect)) {
+        if (!plugView) {
+            return nil;
+        }
+
+        if (plugView->getSize(&rect) || rect.getWidth() < 2 || rect.getHeight() < 2) {
+            plugView->release();
+            plugView = nullptr;
             return nil;
         }
 
         view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, rect.getWidth(), rect.getHeight())];
+        frame.container = view;
+        plugView->setFrame(&frame);
         if (plugView->attached((__bridge void *)view, kPlatformTypeNSView)) {
+            plugView->setFrame(nullptr);
+            plugView->release();
+            plugView = nullptr;
+            frame.container = nil;
             view = nil;
         }
         return view;
+    }
+
+    bool canResize() override { return plugView && plugView->canResize() == kResultOk; }
+
+    NSSize adjustSize(NSSize size) override {
+        ViewRect rect(0, 0, int32(size.width), int32(size.height));
+        if (plugView->checkSizeConstraint(&rect) == kResultOk) {
+            return NSMakeSize(rect.getWidth(), rect.getHeight());
+        }
+        return size;
+    }
+
+    void resizeEditor(NSSize size) override {
+        ViewRect rect(0, 0, int32(size.width), int32(size.height));
+        frame.resizeView(plugView, &rect);
     }
 
     NSData *save() override {

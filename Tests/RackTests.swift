@@ -2,6 +2,18 @@ import Foundation
 
 @main enum RackTests {
     static func main() {
+        let testRack = Rack()
+        testRack.effects = []
+        var opened = [UUID]()
+        for _ in 0..<2 {
+            testRack.add(.equalizer) { opened.append($0.id) }
+        }
+        precondition(opened == testRack.effects.map(\.id) && Set(opened).count == 2)
+        let ara = Plugin(name: "RX 11 Music Rebalance", format: "AU", key: "61756678724d4f31695a7470")
+        testRack.add(ara) { _ in preconditionFailure("ARA must not open") }
+        precondition(testRack.effects.count == 2 && ara.restriction != nil)
+        precondition(Plugin(name: "RX 11 Voice De-noise", format: "AU", key: "61756678725a4431695a7470").restriction == nil)
+        print("PASS open-on-add identity, duplicates and RX eligibility")
         let rack = Rack()
         precondition(rack.theme == .system)
         precondition(Theme.system.next == .light && Theme.light.next == .black && Theme.black.next == .system)

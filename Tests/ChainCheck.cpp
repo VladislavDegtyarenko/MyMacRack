@@ -26,14 +26,14 @@ int main(int argc, char **argv) {
     close(commands[0]);
     close(responses[1]);
     FILE *reply = fdopen(responses[0], "r");
-    auto send = [&](std::string json) {
+    auto send = [&](std::string json, const char *expected = "\"error\":\"\"") {
         dprintf(commands[1], "%s\n", json.c_str());
         char answer[2048];
         do {
             assert(fgets(answer, sizeof(answer), reply));
         } while (strncmp(answer, "TONEBAR ", 8));
         puts(answer);
-        assert(strstr(answer, "\"error\":\"\""));
+        assert(strstr(answer, expected));
     };
     alarm(25);
     transportUpdate(link, 1);
@@ -71,6 +71,13 @@ int main(int argc, char **argv) {
 
     printf("Energy %.3f, missed %llu\n", energy, link->misses.load());
     assert(std::isfinite(energy) && energy > 0);
+    transportUpdate(link, 3);
+    send(R"({"revision":3,"rate":44100,"effects":[{"id":"x","plugin":{"format":"AU","key":"missing","name":"Missing"}}]})",
+         "Cannot load Missing");
+    send(R"({"open":"x","name":"Missing"})", "Cannot load Missing");
+    transportUpdate(link, 4);
+    send(R"({"revision":4,"effects":[],"rate":44100})");
+    puts("PASS auto-open preserves load errors until recovery");
     close(commands[1]);
     int status;
     waitpid(pid, &status, 0);

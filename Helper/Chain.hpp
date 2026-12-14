@@ -1,40 +1,27 @@
 #pragma once
-#include "Processor.hpp"
+#include "EditorWindow.hpp"
 #include "Mix.hpp"
 #include <thread>
 
 struct Slot {
     NSString *id;
     Instance plugin;
-    NSWindow *window = nil;
+    TBEditorWindow *window = nil;
     Mix mix;
 
-    ~Slot() {
-        [window close];
-        window.contentView = nil;
-    }
+    ~Slot() { [window detach]; }
 
     /** Keep a single native editor per instance, independent of the menu panel. */
     bool open(NSString *name) {
         if (!window) {
             NSView *view = plugin->editor();
-            if (!view) {
+            if (!view || view.frame.size.width < 2 || view.frame.size.height < 2) {
                 return false;
             }
 
-            window = [[NSWindow alloc] initWithContentRect:view.frame
-                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable
-                backing:NSBackingStoreBuffered defer:NO];
-            window.title = name;
-            window.releasedWhenClosed = NO;
-            window.contentView = view;
-            [window center];
-            static NSPoint cascade = NSZeroPoint;
-            cascade = [window cascadeTopLeftFromPoint:cascade];
+            window = [[TBEditorWindow alloc] initWithProcessor:plugin.get() view:view title:name];
         }
-        [NSApp activateIgnoringOtherApps:YES];
-        [window makeKeyAndOrderFront:nil];
-        return true;
+        return [window present];
     }
 };
 
@@ -184,7 +171,11 @@ public:
     NSString *open(NSDictionary *command) {
         for (auto &slot : slots) {
             if (slot && [slot->id isEqual:command[@"open"]]) {
-                return slot->open(command[@"name"]) ? nil : @"This plug-in has no compatible editor.";
+                if (!slot->open(command[@"name"])) {
+                    return [NSString stringWithFormat:@"%@ did not provide a usable editor. The effect stays in the chain.",
+                            command[@"name"]];
+                }
+                return nil;
             }
         }
         return @"The effect is unavailable.";

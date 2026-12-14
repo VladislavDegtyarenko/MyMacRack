@@ -63,6 +63,9 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.isFloatingPanel = true
+        panel.level = .floating
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(applicationActivated(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
         panel.hidesOnDeactivate = false
         panel.hasShadow = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -104,13 +107,17 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /** Select only the agreed formats in diagnostics, without falling back to another binary. */
-    private func loadTestEffects() {
+    private func loadTestEffects(openEditors: Bool = false) {
         for (name, format) in [("Pro-Q 4", "AU"), ("Pro-C 3", "CLAP"), ("ValhallaSupermassive", "VST3")] {
             guard let plugin = rack.catalog.first(where: { $0.name.contains(name) && $0.format == format }) else {
                 print("Missing", name, format)
                 continue
             }
-            rack.effects.append(Effect(plugin: plugin, wet: format == "VST3" ? 0.24 : 1))
+            if openEditors {
+                rack.add(plugin, openEditor: showEditor)
+            } else {
+                rack.effects.append(Effect(plugin: plugin, wet: format == "VST3" ? 0.24 : 1))
+            }
             print("Added", plugin.name, plugin.format)
         }
     }
@@ -123,15 +130,19 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         print("Catalog", rack.catalog.count, "skipped", rack.skipped)
-        loadTestEffects()
+        showPanel()
+        loadTestEffects(openEditors: true)
 
         try? await Task.sleep(for: .seconds(1))
+        print("On add, panel visible", panel.isVisible, "editor active",
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == chain.editorPID)
         for effect in rack.effects {
             showEditor(effect)
         }
 
         try? await Task.sleep(for: .seconds(1))
-        print("Effects", rack.effects.count, "host", rack.hostFailed, rack.hostIssue ?? "OK")
+        print("Effects", rack.effects.count, "host", rack.hostFailed, rack.hostIssue ?? "OK",
+              "panel visible", panel.isVisible, "pinned", rack.isPinned)
         if let effect = rack.effects.first {
             rack.update(effect.id) { $0.wet = 0.5 }
             rack.update(effect.id) { $0.isBypassed = true }
@@ -212,7 +223,21 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    /** Follow activation even when focus moves from the separate editor process to another app. */
+    @objc private func applicationActivated(_ notification: Notification) {
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        dismissIfExternal(app?.processIdentifier)
+    }
+
     func applicationDidResignActive(_ notification: Notification) {
+        // AppKit can report the departing app until the next run loop turn.
+        Task { @MainActor in
+            dismissIfExternal(NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        }
+    }
+
+    private func dismissIfExternal(_ pid: pid_t?) {
+        guard let pid, pid != getpid(), pid != chain.editorPID else { return }
         if !rack.isPinned && panel.attachedSheet == nil {
             panel.orderOut(nil)
         }
@@ -297,12 +322,13 @@ extension Tonebar {
         windows.removeValue(forKey: "settings")?.close()
         showEditor(rack.effects[0])
         precondition(panel.isVisible)
-        let deactivation = Notification(name: NSApplication.didResignActiveNotification)
-        applicationDidResignActive(deactivation)
+        dismissIfExternal(getpid())
+        precondition(panel.isVisible)
+        dismissIfExternal(-1)
         precondition(!panel.isVisible)
         showPanel()
         rack.isPinned = true
-        applicationDidResignActive(deactivation)
+        dismissIfExternal(-1)
         precondition(panel.isVisible)
         print("PASS: settings and editor focus, app deactivation, pin")
         for theme in [Theme.light, .black, .system] {

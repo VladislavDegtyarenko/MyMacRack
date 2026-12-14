@@ -18,6 +18,11 @@ struct Processor {
     virtual bool render(StereoBuffer &, StereoBuffer &, unsigned) = 0;
     virtual unsigned latency() { return 0; }
     virtual NSView *editor() = 0;
+    virtual bool showEditor() { return true; }
+    virtual void hideEditor() {}
+    virtual bool canResize() { return false; }
+    virtual NSSize adjustSize(NSSize size) { return size; }
+    virtual void resizeEditor(NSSize) {}
     virtual NSData *save() = 0;
     virtual bool restore(NSData *) = 0;
     virtual bool changeParameter() = 0;

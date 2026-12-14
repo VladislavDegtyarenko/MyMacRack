@@ -26,6 +26,17 @@ struct Plugin: Hashable, Codable {
         ["name": name, "format": format, "vendor": vendor, "path": path, "key": key]
     }
 
+    /** These RX 11 components use ARA clip access, which the stereo tap cannot provide. */
+    var restriction: String? {
+        switch (format, key) {
+        case ("AU", "61756678724d4f31695a7470"), ("AU", "61756678725a5331695a7470"),
+             ("VST3", "VlNUclpTMVJYIDExIFNwZQ=="):
+            return "Requires an ARA host with audio clips. Unavailable for live system audio."
+        default:
+            return nil
+        }
+    }
+
     static let equalizer = Plugin(name: "FabFilter Pro-Q 4", format: "AU")
     static let compressor = Plugin(name: "FabFilter Pro-C 3", format: "CLAP")
     static let reverb = Plugin(name: "ValhallaSupermassive", format: "VST3")
@@ -227,6 +238,14 @@ enum SceneState: String, CaseIterable {
         case .missing: !isAutoBypass
         default: true
         }
+    }
+
+    /** Insert one distinct instance and open only that instance after configuration. */
+    func add(_ plugin: Plugin, openEditor: (Effect) -> Void) {
+        guard plugin.restriction == nil else { return }
+        let effect = Effect(plugin: plugin)
+        effects.append(effect)
+        openEditor(effect)
     }
 
     /** Updates only the destination chain, never the clipboard or source preset. */

@@ -14,15 +14,25 @@ struct EffectList: View {
 
     var body: some View {
         let effects = rack.effects
-        ScrollView {
-            ZStack(alignment: .top) {
-                ForEach(Array(effects.enumerated()), id: \.element.id) { index, effect in
-                    row(effect, at: index, count: effects.count)
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(spacing: 0) {
+                    ZStack(alignment: .top) {
+                        ForEach(Array(effects.enumerated()), id: \.element.id) { index, effect in
+                            row(effect, at: index, count: effects.count)
+                        }
+                    }
+                    .frame(height: CGFloat(effects.count) * Layout.rowHeight, alignment: .top)
+                    PluginPicker(rack: rack, openEditor: openEditor).id("add")
                 }
             }
-            .frame(height: CGFloat(effects.count) * Layout.rowHeight, alignment: .top)
+            .scrollBounceBehavior(.basedOnSize)
+            .onChange(of: effects.count) { old, new in
+                if new > old {
+                    reader.scrollTo("add", anchor: .bottom)
+                }
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
         .onChange(of: dragging) {
             if !dragging && drag != nil {
                 withAnimation(slide) { drag = nil }

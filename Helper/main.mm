@@ -44,8 +44,10 @@ int main(int argc, char **argv) {
         }
 
         auto chain = new Chain(static_cast<tonebar::Transport *>(mapping));
+        __block NSString *failure = nil;
         [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *) {
             if (NSString *issue = chain->idle()) {
+                failure = issue;
                 sendMessage(@{@"error":issue});
             }
         }];
@@ -60,7 +62,11 @@ int main(int argc, char **argv) {
                         continue;
                     }
                     dispatch_sync(dispatch_get_main_queue(), ^{
-                        NSString *issue = command[@"open"] ? chain->open(command) : chain->configure(command);
+                        // Auto-open must not replace a failed load with a generic editor error.
+                        if (!command[@"open"]) {
+                            failure = chain->configure(command);
+                        }
+                        NSString *issue = command[@"open"] && !failure ? chain->open(command) : failure;
                         sendMessage(@{@"error":issue ?: @"", @"revision":command[@"revision"] ?: @0});
                     });
                 }

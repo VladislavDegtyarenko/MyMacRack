@@ -33,6 +33,8 @@ struct AU : Processor {
     double rate = 0, position = 0;
     NSView *view = nil;
     id factory = nil;
+    bool resizable = false;
+    AudioComponentDescription description{};
 
     ~AU() override {
         view = nil;
@@ -72,6 +74,7 @@ struct AU : Processor {
             return false;
         }
 
+        AudioComponentGetDescription(component, &description);
         UInt32 maxFrames = MAX_FRAMES;
         AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0,
                              &maxFrames, sizeof(maxFrames));
@@ -133,10 +136,19 @@ struct AU : Processor {
             if (!view) {
                 factory = [[[bundle classNamed:name] alloc] init];
                 view = [(id<AUCocoaUIBase>)factory uiViewForAudioUnit:unit withSize:NSZeroSize];
+                auto axes = NSViewWidthSizable | NSViewHeightSizable;
+                // Pro-Q 4 has its own sizing grip and reports a fixed AppKit mask.
+                bool proQ = description.componentManufacturer == 'FabF' && description.componentSubType == 'FQ4p';
+                bool flexible = (view.autoresizingMask & axes) == axes;
+                // RX 11 wraps a fixed-size drawing surface in a flexible container.
+                resizable = proQ || (flexible && description.componentManufacturer != 'iZtp');
             }
         }
         return view;
     }
+
+    bool canResize() override { return resizable; }
+    void resizeEditor(NSSize size) override { [view setFrameSize:size]; }
 
     NSData *save() override {
         CFPropertyListRef data = nullptr;
