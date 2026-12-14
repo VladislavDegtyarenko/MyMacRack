@@ -1,0 +1,98 @@
+#include "../Sources/Audio/Bridge.h"
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+
+namespace {
+constexpr unsigned FRAMES = 480;
+constexpr double RATE = 48000;
+using Block = std::array<float, FRAMES * 2>;
+
+/** Present a stereo block to the same callback that receives Core Audio input. */
+void capture(Bridge *bridge, Block &samples) {
+    AudioBufferList list{1, {{2, sizeof(samples), samples.data()}}};
+    bridgeCapture(0, nullptr, &list, nullptr, nullptr, nullptr, bridge);
+}
+
+/** Render a complete block with a nonzero sentinel to catch unwritten output. */
+Block render(Bridge *bridge) {
+    Block samples;
+    samples.fill(42);
+    AudioBufferList list{1, {{2, sizeof(samples), samples.data()}}};
+    bridgeRender(bridge, nullptr, nullptr, 0, FRAMES, &list);
+    return samples;
+}
+}
+
+int main() {
+    auto bridge = bridgeCreate();
+    bridgeConfigure(bridge, RATE, RATE, FRAMES);
+    bridgeSetWindow(bridge, 14400);
+    Block tone{};
+    Block silence{};
+    for (unsigned i = 0; i < FRAMES; ++i) {
+        tone[2 * i] = 0.5 * sin(2 * M_PI * i / 48);
+        tone[2 * i + 1] = -tone[2 * i] / 2;
+    }
+
+    assert(render(bridge) == silence);
+    for (unsigned i = 0; i < 3; ++i) {
+        capture(bridge, tone);
+    }
+
+    for (int i = 0; i < 1000; ++i) {
+        capture(bridge, tone);
+        assert(render(bridge) == tone);
+    }
+
+    auto levels = bridgeRead(bridge);
+    assert(levels.rendered == 1000 * FRAMES && !levels.underruns && !levels.overruns);
+    assert(fabs(20 * log10(levels.peak[0]) + 6.0206) < 0.001);
+    assert(fabs(20 * log10(levels.rms[0]) + 9.0309) < 0.001);
+    assert(levels.peak[1] == 0.25 && bridgeRead(bridge).peak[0] == 0);
+    puts("PASS stereo, 1000 blocks, wraparound, peak -6.02, RMS -9.03 dBFS");
+
+    bridgeSuspend(bridge);
+    auto before = bridgeRead(bridge);
+    for (int i = 0; i < 200; ++i) {
+        capture(bridge, tone);
+    }
+    assert(bridgeRead(bridge).captured == before.captured);
+    bridgeConfigure(bridge, RATE, RATE, FRAMES);
+    for (int i = 0; i < 6; ++i) {
+        capture(bridge, silence);
+        assert(render(bridge) == silence);
+    }
+
+    for (int i = 0; i < 6; ++i) {
+        assert(render(bridge) == silence);
+    }
+    assert(bridgeRead(bridge).underruns == 1);
+    puts("PASS disconnect, discard, reconnect to silence, underrun");
+
+    bridgeConfigure(bridge, RATE, RATE, FRAMES);
+    bridgeSetWindow(bridge, FRAMES);
+    Block impulse{};
+    impulse[0] = 1;
+    capture(bridge, impulse);
+    for (int i = 0; i < 4; ++i) {
+        capture(bridge, silence);
+    }
+    assert(render(bridge) == impulse);
+    auto pulse = bridgeRead(bridge);
+    assert(pulse.rms[1] == 0 && fabs(pulse.rms[0] - sqrt(1.0 / FRAMES)) < 0.00001);
+    assert(render(bridge) == silence && bridgeRead(bridge).rms[0] == 0);
+    for (int i = 0; i < 200; ++i) {
+        capture(bridge, tone);
+    }
+    assert(bridgeRead(bridge).overruns > 0);
+    auto recovered = render(bridge);
+    assert(*std::max_element(recovered.begin(), recovered.end()) == 0.5);
+    for (unsigned i = 0; i < FRAMES; ++i) {
+        assert(recovered[2 * i + 1] == -recovered[2 * i] / 2);
+    }
+    puts("PASS left impulse, RMS window, overflow recovery");
+    bridgeDestroy(bridge);
+}

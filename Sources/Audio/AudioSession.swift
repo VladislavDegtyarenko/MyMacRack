@@ -1,0 +1,252 @@
+import CoreAudio
+import Foundation
+
+/** Serializes device changes, capture lifecycle and level sampling. */
+final class AudioSession {
+    struct State: Equatable {
+        var devices = [AudioDevice]()
+        var fixed: Output?
+        var selected: AudioDevice?
+        var isOn = false
+        var waiting = false
+        var issue: String?
+    }
+
+    private let queue = DispatchQueue(label: "local.tonebar.audio")
+    private let route = Route()
+    private var timer: DispatchSourceTimer?
+    private var state = State()
+    private var selection = Selection()
+    private var previousState: State?
+    private var nextRefresh = 0.0
+    private var rms = 300.0
+    private var capture = StreamMonitor()
+    private var playback = StreamMonitor()
+    private var restoreDeadline: TimeInterval?
+    private var listeners = [AudioObjectPropertyAddress]()
+    private lazy var listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        self?.nextRefresh = 0
+    }
+    var onState: ((State) -> Void)?
+    var onLevels: ((Levels) -> Void)?
+
+    func monitor() {
+        for key in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice] {
+            var address = AudioObjectPropertyAddress(mSelector: key, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
+            if AudioObjectAddPropertyListenerBlock(Devices.system, &address, queue, listener) == noErr {
+                listeners.append(address)
+            }
+        }
+
+        let clock = DispatchSource.makeTimerSource(queue: queue)
+        clock.schedule(deadline: .now(), repeating: .milliseconds(50))
+        clock.setEventHandler { [weak self] in self?.tick() }
+        timer = clock
+        clock.resume()
+    }
+
+    func close() {
+        timer?.cancel()
+        for var address in listeners {
+            AudioObjectRemovePropertyListenerBlock(Devices.system, &address, queue, listener)
+        }
+
+        let finished = DispatchSemaphore(value: 0)
+        queue.async {
+            self.route.stop()
+            finished.signal()
+        }
+        // A pending system privacy prompt may block the HAL. Do not deadlock Quit.
+        _ = finished.wait(timeout: .now() + 2)
+    }
+
+    func enable(_ enabled: Bool) {
+        queue.async {
+            self.state.issue = nil
+            self.state.isOn = enabled
+            if !enabled {
+                self.route.stop()
+            }
+
+            self.previousState = nil
+            self.refresh()
+        }
+    }
+
+    /** Explicit choices also update the macOS default output. */
+    func select(_ device: AudioDevice?) {
+        queue.async {
+            do {
+                self.route.suspend()
+                if let device {
+                    try self.choose(device)
+                }
+
+                self.selection = Selection(fixed: device?.output)
+                self.restoreDeadline = nil
+                self.state.issue = nil
+            } catch {
+                self.state.issue = error.localizedDescription
+            }
+
+            self.refresh()
+        }
+    }
+
+    private func choose(_ device: AudioDevice) throws {
+        guard Devices.string(device.object, kAudioDevicePropertyDeviceUID) == device.output.id else {
+            throw AudioFailure(message: "Output disconnected.")
+        }
+
+        if Devices.current != device.object {
+            try Devices.write(Devices.system, kAudioHardwarePropertyDefaultOutputDevice, device.object)
+        }
+    }
+
+    func setVolume(_ value: Double, for uid: String) {
+        adjust(uid) { try Devices.write($0, Devices.volume, Float(value), scope: Devices.outputScope) }
+    }
+
+    func setMuted(_ value: Bool, for uid: String) {
+        adjust(uid) { try Devices.write($0, Devices.mute, UInt32(value ? 1 : 0), scope: Devices.outputScope) }
+    }
+
+    /** Avoid applying a pending slider event to a newly selected output. */
+    private func adjust(_ uid: String, write: @escaping (AudioObjectID) throws -> Void) {
+        queue.async {
+            guard let device = self.state.selected, device.output.id == uid, device.object == Devices.current else { return }
+            do {
+                try write(device.object)
+                self.state.issue = nil
+            } catch {
+                self.state.issue = error.localizedDescription
+            }
+
+            self.previousState = nil
+            self.nextRefresh = 0
+        }
+    }
+
+    func setWindow(_ milliseconds: Double) {
+        queue.async { self.rms = milliseconds }
+    }
+
+    private func refresh() {
+        let now = ProcessInfo.processInfo.systemUptime
+        nextRefresh = now + 0.5
+        state.devices = Devices.list()
+        let action = selection.resolve(state.devices, current: Devices.current, now: now)
+        state.fixed = selection.fixed
+        state.waiting = true
+        state.selected = nil
+        do {
+            switch action {
+            case .wait:
+                route.suspend()
+                restoreDeadline = nil
+            case .restore(let device):
+                route.suspend()
+                if let restoreDeadline {
+                    if now > restoreDeadline {
+                        state.issue = "Cannot restore the selected output. Select it again to retry."
+                    }
+                } else {
+                    restoreDeadline = now + 3
+                    try choose(device)
+                }
+            case .use(let device):
+                if restoreDeadline != nil {
+                    state.issue = nil
+                }
+
+                restoreDeadline = nil
+                state.selected = device
+                state.waiting = false
+                if state.isOn, try route.connect(device) {
+                    // Start the watchdog after the system permission dialog has closed.
+                    capture = StreamMonitor()
+                    playback = StreamMonitor()
+                }
+            }
+        } catch {
+            if route.capturing && selection.fixed != nil && (state.waiting || state.selected?.object != Devices.current) {
+                state.waiting = true
+                state.issue = "Output paused. \(error.localizedDescription)"
+            } else {
+                fail(error.localizedDescription)
+            }
+        }
+
+        publish()
+    }
+
+    /** Release the direct path if initialization fails or the callbacks stall. */
+    private func fail(_ message: String) {
+        route.stop()
+        state.isOn = false
+        state.issue = message
+    }
+
+    private func publish() {
+        guard previousState != state else { return }
+        previousState = state
+        onState?(state)
+    }
+
+    private func tick() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now >= nextRefresh {
+            refresh()
+        }
+
+        guard state.isOn, !state.waiting, route.capturing else {
+            return
+        }
+
+        let levels = route.levels(milliseconds: rms)
+        let inputStalled = capture.stalled(levels.captured, at: now)
+        let outputStalled = playback.stalled(levels.rendered, at: now)
+        if levels.invalidLayout || inputStalled || outputStalled {
+            if state.fixed != nil && state.selected?.object != Devices.current {
+                refresh()
+                return
+            }
+
+            if levels.invalidLayout {
+                fail("Unsupported stereo buffer layout.")
+            } else {
+                fail(inputStalled ? "No input. Check System Audio Recording access." : "Output is not responding.")
+            }
+
+            publish()
+            return
+        }
+
+        onLevels?(levels)
+    }
+
+    /** Print only aggregate counters at the end of an explicit audio check. */
+    func printDiagnostics() {
+        queue.async {
+            let stats = self.route.levels(milliseconds: self.rms)
+            print("Tap Hz", self.route.inputRate, "input frames", stats.captured, "output frames", stats.rendered,
+                  "underruns", stats.underruns, "overruns", stats.overruns)
+            fflush(stdout)
+        }
+    }
+
+    private struct StreamMonitor {
+        var frames: UInt64 = 0
+        var progressedAt = ProcessInfo.processInfo.systemUptime
+
+        /** Only measure time since the last frame for this direction. */
+        mutating func stalled(_ count: UInt64, at now: TimeInterval) -> Bool {
+            if frames != count {
+                frames = count
+                progressedAt = now
+            }
+
+            return now - progressedAt > 3
+        }
+    }
+}

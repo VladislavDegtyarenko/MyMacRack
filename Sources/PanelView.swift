@@ -23,13 +23,15 @@ struct PanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             header.padding(.bottom, 12)
-            if hasNotice {
+            if rack.session != nil && (rack.live.waiting || rack.live.issue != nil || rack.hostFailed) {
+                AudioNotice(rack: rack).padding(.bottom, 10)
+            } else if hasNotice {
                 Notice(rack: rack, settings: settings).padding(.bottom, 10)
             }
             OutputControls(rack: rack)
             chainToolbar.padding(.top, 16).padding(.bottom, 10)
             effectList
-            addMenu.padding(.top, 10)
+            addMenu.padding(.top, 10).disabled(rack.session != nil)
         }
         .padding(14).frame(width: Layout.width)
         .background(scheme == .dark ? Color.ink : Color.paper)
@@ -57,6 +59,9 @@ struct PanelView: View {
         HStack(spacing: 6) {
             Image(systemName: "waveform").font(.system(size: 17, weight: .bold)).foregroundStyle(accent)
             Text("Tonebar").font(.system(size: 16, weight: .bold))
+            if rack.session != nil {
+                EngineControl(rack: rack)
+            }
             Spacer()
             ThemeButton(theme: $rack.theme)
             IconButton(symbol: rack.isPinned ? "pin.fill" : "pin", label: rack.isPinned ? "Unpin panel" : "Pin panel",
@@ -100,7 +105,7 @@ struct PanelView: View {
                     Text("Presets")
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
                 }.font(.system(size: 12, weight: .medium))
-            }.compactMenu()
+            }.compactMenu().disabled(rack.session != nil)
             Divider().frame(height: 15).padding(.horizontal, 3)
             IconButton(symbol: didCopy ? "checkmark" : "doc.on.doc", label: "Copy Chain",
                        color: didCopy ? accent : .secondary) {
@@ -127,7 +132,7 @@ struct PanelView: View {
                 VStack(spacing: 8) {
                     Image(systemName: "waveform.path").font(.system(size: 26)).foregroundStyle(.secondary)
                     Text("No effects").font(.headline)
-                    Text("Add an effect or paste a chain.").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text(rack.session == nil ? "Add an effect or paste a chain." : "Plug-in hosting is not available in this build.").font(.system(size: 12)).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity)
             } else {
                 EffectList(rack: rack, openEditor: openEditor)

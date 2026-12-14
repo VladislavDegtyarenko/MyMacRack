@@ -4,6 +4,13 @@ import SwiftUI
     /** Exports the actual AppKit views with fixed demo data for visual review. */
     static func export(to path: String) {
         let folder = URL(fileURLWithPath: path, isDirectory: true)
+        let hardware = Rack()
+        hardware.attach(AudioSession())
+        hardware.theme = .black
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        render(PanelView(rack: hardware).tonebarTheme(hardware), to: folder.appendingPathComponent("Audio.png"))
+        hardware.session?.close()
+
         let rack = Rack()
         rack.theme = .black
         rack.isAnimating = false

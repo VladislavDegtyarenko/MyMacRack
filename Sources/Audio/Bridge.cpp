@@ -1,0 +1,248 @@
+#include "Bridge.h"
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+
+namespace {
+constexpr unsigned CAPACITY = 65536;
+constexpr uint64_t PAUSED = uint64_t{1} << 63;
+constexpr unsigned MAX_WINDOW = 960000;
+static_assert(std::atomic<uint64_t>::is_always_lock_free && std::atomic<float>::is_always_lock_free);
+
+struct Stereo {
+    float samples[2];
+};
+
+struct Channel {
+    float squares[MAX_WINDOW]{};
+    unsigned cursor = 0;
+    unsigned filled = 0;
+    double sum = 0;
+    std::atomic<float> peak{0};
+    std::atomic<float> rms{0};
+
+    /** Updates an exact rolling RMS in constant time without touching the UI. */
+    void measure(float sample, unsigned window) {
+        float square = sample * sample;
+        sum += double(square) - (filled < window ? 0 : squares[cursor]);
+        squares[cursor] = square;
+        cursor = (cursor + 1) % window;
+        filled = std::min(filled + 1, window);
+    }
+
+    /** Publishes a peak that the UI can consume once per refresh. */
+    void publish(float blockPeak) {
+        float previous = peak.load();
+        while (previous < blockPeak && !peak.compare_exchange_weak(previous, blockPeak)) {}
+        rms.store(std::sqrt(std::max(0.0, sum) / filled));
+    }
+};
+}
+
+struct Bridge {
+    Stereo audio[CAPACITY]{};
+    std::atomic<uint64_t> written{PAUSED}, consumed{0}, rendered{0}, underruns{0}, overruns{0};
+    std::atomic<uint64_t> captured{0};
+    std::atomic<bool> invalidLayout{false};
+    std::atomic<unsigned> requestedWindow{14400};
+    Channel channels[2];
+    unsigned window = 0;
+    unsigned headroom = 0;
+    double ratio = 1;
+    double phase = 0;
+    bool primed = false;
+};
+
+Bridge *bridgeCreate() { return new Bridge(); }
+void bridgeDestroy(Bridge *bridge) { delete bridge; }
+
+/** Invalidate in-flight writes and stop accepting blocks while the output is missing. */
+void bridgeSuspend(Bridge *bridge) {
+    bridge->written.fetch_or(PAUSED);
+}
+
+/** Called only with the output stopped. Discard everything from the previous route. */
+void bridgeConfigure(Bridge *bridge, double inputRate, double outputRate, unsigned blockSize) {
+    bridge->invalidLayout.store(false);
+    // Advance a full ring so an old producer cannot publish across a reconnect.
+    uint64_t start = (bridge->written.load() & ~PAUSED) + CAPACITY;
+    bridge->consumed.store(start);
+    bridge->written.store(start);
+    bridge->ratio = inputRate / outputRate;
+    bridge->headroom = std::clamp(blockSize * 2, 256u, CAPACITY / 4);
+    bridge->phase = 0;
+    bridge->primed = false;
+    bridge->window = 0;
+    for (auto &channel : bridge->channels) {
+        channel.peak.store(0);
+        channel.rms.store(0);
+    }
+}
+
+void bridgeSetWindow(Bridge *bridge, unsigned frames) {
+    bridge->requestedWindow.store(std::clamp(frames, 1u, MAX_WINDOW));
+}
+
+Levels bridgeRead(Bridge *bridge) {
+    Levels levels{};
+    for (int i = 0; i < 2; ++i) {
+        levels.peak[i] = bridge->channels[i].peak.exchange(0);
+        levels.rms[i] = bridge->channels[i].rms.load();
+    }
+    levels.captured = bridge->captured.load();
+    levels.rendered = bridge->rendered.load();
+    levels.underruns = bridge->underruns.load();
+    levels.overruns = bridge->overruns.load();
+    levels.invalidLayout = bridge->invalidLayout.load();
+    return levels;
+}
+
+/** The tap is the sole producer. Only accept stereo Float32 packed or split across two buffers. */
+OSStatus bridgeCapture(AudioObjectID, const AudioTimeStamp *, const AudioBufferList *input, const AudioTimeStamp *,
+                       AudioBufferList *, const AudioTimeStamp *, void *context) {
+    auto &bridge = *static_cast<Bridge *>(context);
+    uint64_t position = bridge.written.load(std::memory_order_acquire);
+    if ((position & PAUSED) || !input || input->mNumberBuffers == 0) {
+        return noErr;
+    }
+
+    auto &left = input->mBuffers[0];
+    bool split = input->mNumberBuffers == 2;
+    auto &right = input->mBuffers[split ? 1 : 0];
+    if (input->mNumberBuffers > 2 || left.mNumberChannels != (split ? 1 : 2) ||
+        (split && right.mNumberChannels != 1) || left.mDataByteSize != right.mDataByteSize) {
+        bridge.invalidLayout.store(true);
+        return noErr;
+    }
+
+    unsigned stride = left.mNumberChannels;
+    unsigned count = left.mDataByteSize / (sizeof(float) * stride);
+    auto l = static_cast<const float *>(left.mData);
+    auto r = static_cast<const float *>(right.mData);
+    if (position + count - bridge.consumed.load(std::memory_order_acquire) > CAPACITY) {
+        bridge.overruns.fetch_add(1);
+        return noErr;
+    }
+
+    for (unsigned i = 0; i < count; ++i) {
+        bridge.audio[(position + i) % CAPACITY] = {{l ? l[stride * i] : 0, r ? r[stride * i + stride - 1] : 0}};
+    }
+    if (bridge.written.compare_exchange_strong(position, position + count, std::memory_order_release)) {
+        bridge.captured.fetch_add(count);
+    }
+    return noErr;
+}
+
+/** The output never waits for the tap. A missing block yields silence and fresh priming. */
+OSStatus bridgeRender(void *context, AudioUnitRenderActionFlags *, const AudioTimeStamp *, UInt32, UInt32 frames,
+                      AudioBufferList *output) {
+    auto &bridge = *static_cast<Bridge *>(context);
+    if (!output || !frames) {
+        return noErr;
+    }
+
+    for (unsigned i = 0; i < output->mNumberBuffers; ++i) {
+        auto &buffer = output->mBuffers[i];
+        if (buffer.mData) {
+            memset(buffer.mData, 0, buffer.mDataByteSize);
+        }
+    }
+
+    if (output->mNumberBuffers != 1) {
+        bridge.invalidLayout.store(true);
+        return noErr;
+    }
+
+    auto &buffer = output->mBuffers[0];
+    if (buffer.mNumberChannels != 2 || !buffer.mData ||
+        buffer.mDataByteSize < frames * sizeof(Stereo)) {
+        bridge.invalidLayout.store(true);
+        return noErr;
+    }
+
+    auto destination = static_cast<float *>(buffer.mData);
+    uint64_t position = bridge.consumed.load(std::memory_order_relaxed);
+    uint64_t end = bridge.written.load(std::memory_order_acquire);
+    if (end & PAUSED) {
+        return noErr;
+    }
+
+    uint64_t available = end - position;
+    double step = bridge.ratio;
+    unsigned required = unsigned(std::ceil(frames * step)) + 2;
+    if (!bridge.primed && available < bridge.headroom + required) {
+        return noErr;
+    }
+
+    // Leave equal clocks bit-transparent. Only correct persistent queue drift near its limits.
+    if (available > bridge.headroom * 3 + required) {
+        position = end - bridge.headroom - required;
+        available = end - position;
+        bridge.phase = 0;
+        bridge.overruns.fetch_add(1);
+    }
+
+    if (available > bridge.headroom * 2 + required) {
+        step *= 1.0005;
+    } else if (available < bridge.headroom / 2 + required) {
+        step *= 0.9995;
+    }
+
+    if (available < std::ceil(frames * step + bridge.phase) + 1) {
+        bridge.underruns.fetch_add(1);
+        bridge.primed = false;
+        bridge.consumed.store(end);
+        bridge.phase = 0;
+        bridge.window = 0;
+        for (auto &channel : bridge.channels) {
+            channel.rms.store(0);
+        }
+        return noErr;
+    }
+
+    bridge.primed = true;
+    unsigned window = bridge.requestedWindow.load();
+    if (bridge.window != window) {
+        bridge.window = window;
+        for (auto &channel : bridge.channels) {
+            channel.cursor = channel.filled = 0;
+            channel.sum = 0;
+        }
+    }
+
+    float peaks[2]{};
+    double phase = bridge.phase;
+    for (unsigned i = 0; i < frames; ++i) {
+        uint64_t index = position + uint64_t(phase);
+        auto &first = bridge.audio[index % CAPACITY];
+        auto &next = bridge.audio[(index + 1) % CAPACITY];
+        float fraction = phase - std::floor(phase);
+        for (int c = 0; c < 2; ++c) {
+            float sample = first.samples[c] + fraction * (next.samples[c] - first.samples[c]);
+            if (!std::isfinite(sample)) {
+                sample = 0;
+            }
+
+            destination[i * 2 + c] = sample;
+            peaks[c] = std::max(peaks[c], std::abs(sample));
+            bridge.channels[c].measure(sample, window);
+        }
+        phase += step;
+    }
+
+    for (int c = 0; c < 2; ++c) {
+        bridge.channels[c].publish(peaks[c]);
+    }
+    bridge.phase = phase - std::floor(phase);
+    bridge.consumed.store(position + uint64_t(phase), std::memory_order_release);
+    bridge.rendered.fetch_add(frames);
+    return noErr;
+}
+
+OSStatus bridgeAttach(Bridge *bridge, AudioObjectID device, AudioDeviceIOProcID *callback) {
+    return AudioDeviceCreateIOProcID(device, bridgeCapture, bridge, callback);
+}
+
+AURenderCallbackStruct bridgeCallback(Bridge *bridge) {
+    return {bridgeRender, bridge};
+}

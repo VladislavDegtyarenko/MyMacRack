@@ -13,8 +13,8 @@ struct Preferences: View {
                 Toggle("Peak Hold", isOn: $rack.holdEnabled)
                 numberField("Hold time", text: $hold, unit: "sec", value: $rack.holdSeconds)
                     .disabled(!rack.holdEnabled)
-                if !valid(rms) || !valid(hold) {
-                    Text("Enter a positive number. The previous value is still in use.")
+                if !valid(rms, unit: "ms") || !valid(hold, unit: "sec") {
+                    Text("Enter a positive number. RMS supports up to 5,000 ms.")
                         .font(.caption).foregroundStyle(.orange)
                 }
             }
@@ -24,21 +24,24 @@ struct Preferences: View {
                     Text("Auto Bypass").tag(true)
                 }
             }
-            Section("Design preview") {
+            .disabled(rack.session != nil)
+            Section("Appearance") {
                 Picker("Theme", selection: $rack.theme) {
                     ForEach(Theme.allCases, id: \.self) { theme in
                         Text(theme.rawValue).tag(theme)
                     }
                 }
                 .pickerStyle(.menu)
-                Toggle("Animate demo meters", isOn: $rack.isAnimating)
-                Picker("Preview state", selection: $rack.scene) {
-                    ForEach(SceneState.allCases, id: \.self) { state in
-                        Text(state.rawValue).tag(state)
+                if rack.session == nil {
+                    Toggle("Animate demo meters", isOn: $rack.isAnimating)
+                    Picker("Preview state", selection: $rack.scene) {
+                        ForEach(SceneState.allCases, id: \.self) { state in
+                            Text(state.rawValue).tag(state)
+                        }
                     }
                 }
                 Button("Show panel", action: preview)
-                Text("All devices, meters and editors are simulated. No system audio is captured or changed.")
+                Text(rack.session == nil ? "Design preview" : "Enable audio in the panel to route system sound through Tonebar. Turn it off to restore direct playback.")
                     .foregroundStyle(.secondary).font(.callout)
             }
             Button("Quit Tonebar") { NSApplication.shared.terminate(nil) }
@@ -57,9 +60,9 @@ struct Preferences: View {
     }
 
     /** Keep invalid input out of the preview model. */
-    private func valid(_ text: String) -> Bool {
+    private func valid(_ text: String, unit: String) -> Bool {
         guard let amount = number(text) else { return false }
-        return amount.isFinite && amount > 0
+        return amount.isFinite && amount > 0 && (unit != "ms" || amount <= 5000)
     }
 
     private func numberField(_ title: String, text: Binding<String>, unit: String, value: Binding<Double>) -> some View {
@@ -68,7 +71,7 @@ struct Preferences: View {
                 .labelsHidden().textFieldStyle(.roundedBorder)
                 .multilineTextAlignment(.trailing).frame(width: 86)
                 .onChange(of: text.wrappedValue) {
-                    if valid(text.wrappedValue), let parsed = number(text.wrappedValue) {
+                    if valid(text.wrappedValue, unit: unit), let parsed = number(text.wrappedValue) {
                         value.wrappedValue = parsed
                     }
                 }

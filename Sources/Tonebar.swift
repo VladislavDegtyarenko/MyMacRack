@@ -3,6 +3,7 @@ import SwiftUI
 @main @MainActor
 final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let rack = Rack()
+    private let chain = ChainHost()
     private let panel = PanelWindow(contentRect: .zero, styleMask: [.borderless, .fullSizeContentView],
                                     backing: .buffered, defer: false)
     private var item: NSStatusItem!
@@ -26,10 +27,30 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
 
-        rack.theme = Theme(rawValue: UserDefaults.standard.string(forKey: "theme") ?? "") ?? .system
+        #if !TEST_WINDOWS
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+            .allSatisfy({ $0.processIdentifier == getpid() }) else {
+            NSApp.terminate(nil)
+            return
+        }
+
+        do {
+            try chain.start { [weak self] in self?.rack.hostFailed = true }
+        } catch {
+            rack.hostFailed = true
+        }
+
+        rack.attach(AudioSession())
+        if CommandLine.arguments.contains("--check-audio") {
+            Task { await checkAudio() }
+        }
+        #endif
+        let theme = UserDefaults.standard.string(forKey: "theme")
+            ?? UserDefaults.standard.persistentDomain(forName: "local.tonebar.preview")?["theme"] as? String
+        rack.theme = Theme(rawValue: theme ?? "") ?? .system
         applyTheme(rack.theme)
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Tonebar Preview")
+        item.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Tonebar")
         item.button?.action = #selector(togglePanel)
         item.button?.target = self
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -69,6 +90,37 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         #if TEST_WINDOWS
         Task { await checkWindows() }
         #endif
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        rack.session?.close()
+        chain.stop()
+    }
+
+    /** Exercise the packaged app under its own audio permission. Emit only numeric diagnostics. */
+    private func checkAudio() async {
+        try? await Task.sleep(for: .seconds(1))
+        guard let session = rack.session else { return }
+        session.enable(true)
+        var activeSeconds = 0
+        for _ in 0..<90 {
+            try? await Task.sleep(for: .seconds(1))
+            print("Tonebar", rack.output.rawValue, rack.live.isOn, rack.live.waiting,
+                  rack.live.issue ?? "OK", rack.levels.map { $0.peak })
+            fflush(stdout)
+            if rack.live.isOn {
+                activeSeconds += 1
+            }
+
+            if rack.live.issue != nil || activeSeconds >= 18 {
+                break
+            }
+        }
+
+        session.printDiagnostics()
+        session.enable(false)
+        try? await Task.sleep(for: .seconds(1))
+        NSApp.terminate(nil)
     }
 
     @objc private func togglePanel() {

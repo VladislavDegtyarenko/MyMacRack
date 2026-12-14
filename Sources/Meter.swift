@@ -30,7 +30,7 @@ struct Meter: View {
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background(Color(red: 0.06, green: 0.075, blue: 0.09), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.07), lineWidth: 0.6))
-        .help("Demo signal · RMS / Peak / Peak Hold · Before volume")
+        .help("RMS / Peak / Peak Hold · Before volume")
     }
 
     /** Expands the upper part of the scale for easier peak reading. */
@@ -38,13 +38,16 @@ struct Meter: View {
         db < -24 ? (db + 60) / 72 : 0.5 + (db + 24) / 48
     }
 
-    /** Simulates the two channels from a deterministic envelope without accessing audio. */
+    /** Use the synthetic envelope only for design snapshots. */
     private func channelMeter(_ channel: Int, time: Double) -> some View {
         let side = Double(channel)
         let phase = time * 3 + side * 0.8
-        let peak = rack.scene == .clipping ? 1.4 : -7.5 - side + sin(phase) * 2.7 + cos(phase * 2.9) * 1.3
-        let rms = -17 - side * 2 + sin(phase) * min(4, 800 / rack.rmsMilliseconds)
-        let isQuiet = rack.isSilent
+        let demoPeak = rack.scene == .clipping ? 1.4 : -7.5 - side + sin(phase) * 2.7 + cos(phase * 2.9) * 1.3
+        let demoRMS = -17 - side * 2 + sin(phase) * min(4, 800 / rack.rmsMilliseconds)
+        let live = rack.session != nil
+        let peak = live ? rack.levels[channel].peak : demoPeak
+        let rms = live ? rack.levels[channel].rms : demoRMS
+        let isQuiet = live ? !peak.isFinite : rack.isSilent
         let label = channel == 0 ? "L" : "R"
 
         return HStack(spacing: 8) {
@@ -55,21 +58,21 @@ struct Meter: View {
                 for index in 0..<count {
                     let position = Double(index) / Double(count)
                     let hue = position < fraction(-12) ? Color.signal : position < fraction(-3) ? Color.orange : Color.red
-                    let opacity = isQuiet || position > fraction(peak) ? 0.14 : position < fraction(rms) ? 1 : 0.56
+                    let opacity = position > fraction(max(peak, rms)) || (!live && isQuiet) ? 0.14 : position < fraction(rms) ? 1 : 0.56
                     let rect = CGRect(x: Double(index) * step, y: 1, width: step - 0.8, height: size.height - 2)
                     context.fill(Path(roundedRect: rect, cornerRadius: 0.5), with: .color(hue.opacity(opacity)))
                 }
 
-                if rack.holdEnabled && !isQuiet {
+                if rack.holdEnabled && (live ? rack.levels[channel].held >= -60 : !isQuiet) {
                     let duration = max(0.01, rack.holdSeconds)
                     let cycle = time.truncatingRemainder(dividingBy: duration) / duration
-                    let held = max(peak, -2.5 - side - max(0, cycle - 0.85) * 25)
+                    let held = live ? rack.levels[channel].held : max(peak, -2.5 - side - max(0, cycle - 0.85) * 25)
                     let x = min(size.width - 1.5, fraction(held) * size.width)
                     context.fill(Path(CGRect(x: x, y: 0, width: 1.5, height: size.height)), with: .color(.white))
                 }
             }
             .frame(height: 10)
-            Text(isQuiet ? "−∞" : String(format: "%.1f", peak))
+            Text(isQuiet || peak < -99 ? "−∞" : String(format: "%.1f", peak))
                 .foregroundStyle(peak > 0 ? .red : .white)
                 .frame(width: 36, alignment: .trailing)
         }

@@ -54,20 +54,6 @@ struct Effect: Identifiable {
     }
 }
 
-enum Output: String, CaseIterable {
-    case speakers = "MacBook Pro Speakers"
-    case headphones = "AirPods Pro"
-    case interface = "USB Audio Interface"
-
-    var symbol: String {
-        switch self {
-        case .speakers: "laptopcomputer"
-        case .headphones: "airpodspro"
-        case .interface: "hifispeaker.2"
-        }
-    }
-}
-
 struct OutputState {
     var isGlobal = true
     var effects = [Effect]()
@@ -111,7 +97,12 @@ enum SceneState: String, CaseIterable {
         Effect(plugin: .reverb, wet: 0.24)
     ]
 
-    var outputs = Dictionary(uniqueKeysWithValues: Output.allCases.map { ($0, OutputState()) })
+    var outputs = Dictionary(uniqueKeysWithValues: Output.samples.map { ($0.id, OutputState()) })
+    var session: AudioSession?
+    var live = AudioSession.State()
+    var levels = [MeterReading(), MeterReading()]
+    var hostFailed = false
+    var switching = false
     var output = Output.speakers
     var followsSystem = true
     var isPinned = false
@@ -120,15 +111,59 @@ enum SceneState: String, CaseIterable {
     var isAutoBypass = false
     var holdEnabled = true
     var holdSeconds = 2.0
-    var rmsMilliseconds = 300.0
+    var rmsMilliseconds = 300.0 {
+        didSet { session?.setWindow(rmsMilliseconds) }
+    }
     var isAnimating = true
     var copied = [Effect]()
     var presets = ["Music": sample, "Voice": Array(sample.prefix(2))]
     private var shared = sample
 
     var device: OutputState {
-        get { outputs[output]! }
-        set { outputs[output] = newValue }
+        get { outputs[output.id] ?? OutputState() }
+        set { outputs[output.id] = newValue }
+    }
+
+    /** Replace design fixtures with live data before displaying the panel. */
+    func attach(_ session: AudioSession) {
+        self.session = session
+        output = .unavailable
+        outputs = [:]
+        shared = []
+        presets = [:]
+        isAnimating = false
+        session.onState = { [weak self] state in
+            DispatchQueue.main.async { self?.apply(state) }
+        }
+        session.onLevels = { [weak self] levels in
+            DispatchQueue.main.async { self?.measure(levels) }
+        }
+        session.monitor()
+    }
+
+    private func apply(_ state: AudioSession.State) {
+        switching = false
+        if !state.isOn || state.waiting || live.selected?.object != state.selected?.object {
+            levels = [MeterReading(), MeterReading()]
+        }
+
+        live = state
+        followsSystem = state.fixed == nil
+        output = state.selected?.output ?? state.fixed ?? .unavailable
+        guard let selected = state.selected else { return }
+        var values = device
+        values.rate = Int(selected.rate.rounded())
+        values.buffer = Int(selected.buffer)
+        values.volume = Double(selected.volume ?? 1)
+        values.isMuted = selected.isMuted ?? false
+        device = values
+    }
+
+    private func measure(_ values: Levels) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let hold = holdEnabled ? holdSeconds : 0
+        levels[0].update(peak: values.peak.0, rms: values.rms.0, now: now, hold: hold)
+        levels[1].update(peak: values.peak.1, rms: values.rms.1, now: now, hold: hold)
     }
 
     var effects: [Effect] {
