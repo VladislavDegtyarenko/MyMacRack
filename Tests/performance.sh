@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+app=build/Performance.app
+ditto build/Tonebar.app "$app"
+plutil -replace CFBundleIdentifier -string local.tonebar.performance "$app/Contents/Info.plist"
+sed 's/await checkDaily()/await checkPerformance()/' Sources/Tonebar.swift > build/Performance.swift
+cat Tests/Daily.swift Tests/Performance.swift >> build/Performance.swift
+sources=()
+for file in Sources/*.swift; do
+    if [[ "$file" != Sources/Tonebar.swift ]]; then
+        sources+=("$file")
+    fi
+done
+clang++ -std=c++20 -mmacosx-version-min=14.2 -Wall -Wextra -O2 -c Tests/Performance.cpp -o build/Performance.o
+swiftc -O -D DAILY_TEST -parse-as-library -module-cache-path build/Modules -target arm64-apple-macosx14.2 \
+    -import-objc-header Tests/Performance.h "${sources[@]}" Sources/Audio/*.swift build/Performance.swift \
+    build/{Bridge,Transport,Performance}.o -lc++ -o "$app/Contents/MacOS/Tonebar"
+codesign --force --sign - "$app"
+session=$(mktemp -d "$PWD/build/performance.XXXXXX")
+"$app/Contents/MacOS/Tonebar" "$session/session.plist" "${1:-600}"

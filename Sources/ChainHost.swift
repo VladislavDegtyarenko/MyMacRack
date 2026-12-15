@@ -122,36 +122,44 @@ final class ChainHost {
         let input = replies.fileHandleForReading
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var pending = Data()
-            while true {
-                // Messages span multiple pipe reads. Consume partial buffers immediately.
-                let data = input.availableData
-                guard !data.isEmpty else { break }
-                pending.append(data)
-                while let end = pending.firstIndex(of: 10) {
-                    let line = pending.prefix(upTo: end)
-                    pending.removeSubrange(...end)
-                    guard line.starts(with: "TONEBAR ".utf8),
-                          let reply = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(8))) as? [String: Any] else { continue }
-                    if let number = reply["snapshot"] as? Int, let encoded = reply["states"] as? [String: String] {
-                        self?.receive(number, encoded: encoded)
-                        continue
+            // The reader lives for the entire session. Release temporary Foundation objects per read.
+            var reading = true
+            while reading {
+                autoreleasepool {
+                    // Messages span multiple pipe reads. Consume partial buffers immediately.
+                    let data = input.availableData
+                    guard !data.isEmpty else {
+                        reading = false
+                        return
                     }
 
-                    guard let error = reply["error"] as? String else { continue }
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.process === child, child.isRunning else { return }
-                        if let revision = reply["revision"] as? UInt64, revision > 0 {
-                            guard revision == self.revision else { return }
-                            self.onLoading?(false)
-                            let ids = reply["missing"] as? [String] ?? []
-                            self.missing = Set(ids.compactMap(UUID.init(uuidString:)))
-                            self.onUnavailable?(self.missing)
-                            self.confirmedRevision = error.isEmpty ? revision : nil
-                            if error.isEmpty, let memory = self.memory {
-                                transportApprove(memory, revision, self.device)
-                            }
+                    pending.append(data)
+                    while let end = pending.firstIndex(of: 10) {
+                        let line = pending.prefix(upTo: end)
+                        pending.removeSubrange(...end)
+                        guard line.starts(with: "TONEBAR ".utf8),
+                              let reply = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(8))) as? [String: Any] else { continue }
+                        if let number = reply["snapshot"] as? Int, let encoded = reply["states"] as? [String: String] {
+                            self?.receive(number, encoded: encoded)
+                            continue
                         }
-                        self.onIssue?(error.isEmpty ? nil : error)
+
+                        guard let error = reply["error"] as? String else { continue }
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, self.process === child, child.isRunning else { return }
+                            if let revision = reply["revision"] as? UInt64, revision > 0 {
+                                guard revision == self.revision else { return }
+                                self.onLoading?(false)
+                                let ids = reply["missing"] as? [String] ?? []
+                                self.missing = Set(ids.compactMap(UUID.init(uuidString:)))
+                                self.onUnavailable?(self.missing)
+                                self.confirmedRevision = error.isEmpty ? revision : nil
+                                if error.isEmpty, let memory = self.memory {
+                                    transportApprove(memory, revision, self.device)
+                                }
+                            }
+                            self.onIssue?(error.isEmpty ? nil : error)
+                        }
                     }
                 }
             }

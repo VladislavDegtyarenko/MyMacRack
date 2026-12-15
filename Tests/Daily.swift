@@ -6,13 +6,7 @@ extension Tonebar {
         await waitForDaily { rack.live.selected != nil && !rack.hostLoading && panel.isVisible }
         precondition(!rack.live.isOn && !rack.hostFailed && rack.saveIssue == nil)
         if CommandLine.arguments.last == "first" {
-            rack.catalog = [
-                Plugin(name: "Pro-Q 4", format: "AU", key: "61756d664651347046616246"),
-                Plugin(name: "Pro-C 3", format: "CLAP", path: "/Library/Audio/Plug-Ins/CLAP/FabFilter Pro-C 3.clap",
-                       key: "com.FabFilter.Pro-C.3"),
-                Plugin(name: "ValhallaSupermassive", format: "VST3",
-                       path: "/Library/Audio/Plug-Ins/VST3/ValhallaSupermassive.vst3", key: "VlNUc01hc3ZhbGhhbGxhcw==")
-            ]
+            useDailyPlugins()
             loadTestEffects(openEditors: true)
             await waitForDaily { !rack.hostLoading && editorCount >= 3 }
             precondition(panel.isVisible && rack.hostIssue == nil)
@@ -46,6 +40,16 @@ extension Tonebar {
         }
 
         NSApp.terminate(nil)
+    }
+
+    private func useDailyPlugins() {
+        rack.catalog = [
+            Plugin(name: "Pro-Q 4", format: "AU", key: "61756d664651347046616246"),
+            Plugin(name: "Pro-C 3", format: "CLAP", path: "/Library/Audio/Plug-Ins/CLAP/FabFilter Pro-C 3.clap",
+                   key: "com.FabFilter.Pro-C.3"),
+            Plugin(name: "ValhallaSupermassive", format: "VST3",
+                   path: "/Library/Audio/Plug-Ins/VST3/ValhallaSupermassive.vst3", key: "VlNUc01hc3ZhbGhhbGxhcw==")
+        ]
     }
 
     /** Count only normal visible windows belonging to this helper. */
