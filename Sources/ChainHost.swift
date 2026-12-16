@@ -22,6 +22,14 @@ final class ChainHost {
 
     private let condition = NSCondition()
     private var states = [UUID: Data]()
+    private var positions = [UUID: CGPoint]()
+
+    /** Seed the helper cache without opening editors on launch. */
+    func restorePositions(_ saved: [UUID: CGPoint]) {
+        condition.lock()
+        positions = saved
+        condition.unlock()
+    }
     private var requested = 0
     private var received = 0
     private var snapshotRevision: UInt64 = 0
@@ -29,7 +37,7 @@ final class ChainHost {
     var onMissingState: ((String?) -> Void)?
 
     /** The reader signals directly so Quit can wait briefly without needing the main run loop. */
-    private func receive(_ number: Int, encoded: [String: String]) {
+    private func receive(_ number: Int, encoded: [String: String], points: [String: [Double]]) {
         condition.lock()
         guard number > received else {
             condition.unlock()
@@ -39,6 +47,12 @@ final class ChainHost {
         for (key, value) in encoded {
             if let id = UUID(uuidString: key), let data = Data(base64Encoded: value) {
                 states[id] = data
+            }
+        }
+
+        for (key, point) in points {
+            if let id = UUID(uuidString: key), point.count == 2, point.allSatisfy(\.isFinite) {
+                positions[id] = CGPoint(x: point[0], y: point[1])
             }
         }
 
@@ -72,11 +86,12 @@ final class ChainHost {
     }
 
     /** Drop retired instances and return one consistent set for the disk writer. */
-    func savedStates(for ids: Set<UUID>) -> [UUID: Data] {
+    func savedStates(for ids: Set<UUID>) -> (states: [UUID: Data], positions: [UUID: CGPoint]) {
         condition.lock()
         defer { condition.unlock() }
         states = states.filter { ids.contains($0.key) }
-        return states
+        positions = positions.filter { ids.contains($0.key) }
+        return (states, positions)
     }
 
     /** Preserve the last successful state when a plug-in goes missing. */
@@ -140,7 +155,8 @@ final class ChainHost {
                         guard line.starts(with: "TONEBAR ".utf8),
                               let reply = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(8))) as? [String: Any] else { continue }
                         if let number = reply["snapshot"] as? Int, let encoded = reply["states"] as? [String: String] {
-                            self?.receive(number, encoded: encoded)
+                            let points = reply["positions"] as? [String: [Double]] ?? [:]
+                            self?.receive(number, encoded: encoded, points: points)
                             continue
                         }
 
@@ -203,7 +219,16 @@ final class ChainHost {
     }
 
     func open(_ effect: Effect) {
-        send(["open": effect.id.uuidString, "name": effect.plugin.rawValue])
+        condition.lock()
+        let position = positions[effect.id]
+        condition.unlock()
+
+        var command: [String: Any] = ["open": effect.id.uuidString, "name": effect.plugin.rawValue]
+        if let position {
+            command["position"] = [position.x, position.y]
+        }
+
+        send(command)
     }
 
     /** Avoid blocking the panel if a plug-in is busy loading. */

@@ -63,9 +63,16 @@ int main(int argc, char **argv) {
 
             auto view = plugin->editor();
             NSLog(@"Editor %@", NSStringFromSize(view.frame.size));
+            [window restoreTopLeft:NSMakePoint(-100000, 100000)];
+            NSRect bounds = NSScreen.mainScreen.visibleFrame;
+            if (NSMinX(window.frame) != NSMinX(bounds) || NSMaxY(window.frame) != NSMaxY(bounds)) {
+                return 7;
+            }
+
+            NSPoint origin = window.frame.origin;
             [window performClose:nil];
             if (window.visible || !slot.open(desc[@"name"]) || !slot.open(desc[@"name"]) ||
-                slot.window != window || !window.visible || !window.onActiveSpace ||
+                slot.window != window || !NSEqualPoints(origin, window.frame.origin) || !window.visible || !window.onActiveSpace ||
                 !NSEqualSizes(window.contentView.bounds.size, view.frame.size)) {
                 return 6;
             }

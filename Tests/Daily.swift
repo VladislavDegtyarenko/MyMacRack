@@ -24,7 +24,9 @@ extension Tonebar {
             try? await Task.sleep(for: .seconds(3.5))
             let saved = try! WorkspaceStore(url: URL(fileURLWithPath: CommandLine.arguments[1])).load()
             precondition(!panel.isVisible && saved?.outputs[rack.output.id]?.effects[1].wet == 0.35)
-            print("PASS hidden panel, autosave and Device copy")
+            precondition(saved?.editorPositions?.count == 3)
+            precondition(rack.effects.allSatisfy { saved?.editorPositions?[$0.id] == nil })
+            print("PASS hidden panel, autosave, independent editor positions and Device copy")
             rack.effects[0].isBypassed = true
         } else {
             precondition(!rack.device.isGlobal && rack.effects.count == 3 && rack.effects[0].isBypassed)
@@ -37,9 +39,42 @@ extension Tonebar {
             precondition(rack.effects[1].id != preset[1].id && rack.effects[1].wet == 0.62)
             precondition(rack.hostIssue == nil && !rack.hostFailed && rack.failedEffect == nil)
             print("PASS quit, relaunch, native states, independent Global, Device, clipboard and preset")
+            await checkEditorPositions()
         }
 
         NSApp.terminate(nil)
+    }
+
+    /** Compare actual helper window frames across a relaunch and two identical plug-in instances. */
+    private func checkEditorPositions() async {
+        let saved = try! WorkspaceStore(url: URL(fileURLWithPath: CommandLine.arguments[1])).load()
+        let expected = saved!.editorPositions!
+        precondition(expected.count == 3 && editorCount == 0)
+        rack.device.isGlobal = true
+        rack.syncChain()
+        await waitForDaily { !rack.hostLoading }
+        rack.effects.reversed().forEach(showEditor)
+        await waitForDaily { editorCount >= 3 }
+        chain.capture()
+        precondition(Workspace(rack).editorPositions == expected)
+        print("PASS three restored positions in reverse opening order")
+
+        let effect = rack.effects[1]
+        rack.effects = [effect.duplicate(), effect.duplicate()]
+        await waitForDaily { !rack.hostLoading && editorCount == 0 }
+        let bounds = NSScreen.main!.visibleFrame
+        let first = CGPoint(x: bounds.minX + 8, y: bounds.maxY - 8)
+        let second = CGPoint(x: bounds.minX + 48, y: bounds.maxY - 48)
+        let points = [rack.effects[0].id: first, rack.effects[1].id: second]
+        chain.restorePositions(points)
+        rack.effects.forEach(showEditor)
+        await waitForDaily { editorCount >= 2 }
+        chain.capture()
+        precondition(Workspace(rack).editorPositions == points)
+        rack.effects.removeFirst()
+        await waitForDaily { !rack.hostLoading && editorCount == 1 }
+        precondition(Workspace(rack).editorPositions == [rack.effects[0].id: second])
+        print("PASS distinct Pro-C windows and position cleanup on removal")
     }
 
     private func useDailyPlugins() {

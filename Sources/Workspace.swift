@@ -14,13 +14,15 @@ struct Workspace: Codable, Equatable {
     var holdEnabled: Bool
     var holdSeconds: Double
     var rms: Double
+    var editorPositions: [UUID: CGPoint]?
 
     init(_ rack: Rack) {
         let instances = rack.shared + rack.outputs.values.flatMap(\.effects)
-        let states = rack.host?.savedStates(for: Set(instances.map(\.id))) ?? [:]
+        let snapshot = rack.host?.savedStates(for: Set(instances.map(\.id)))
+        editorPositions = snapshot?.positions.isEmpty == false ? snapshot?.positions : nil
         let capture = { (effect: Effect) -> Effect in
             var copy = effect
-            copy.state = states[effect.id] ?? effect.state
+            copy.state = snapshot?.states[effect.id] ?? effect.state
             return copy
         }
 

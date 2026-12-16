@@ -63,7 +63,9 @@ int main(int argc, char **argv) {
                     }
                     dispatch_sync(dispatch_get_main_queue(), ^{
                         if (command[@"snapshot"]) {
-                            sendMessage(@{@"snapshot":command[@"snapshot"], @"states":chain->snapshot()});
+                            NSMutableDictionary *positions = [NSMutableDictionary dictionary];
+                            NSDictionary *states = chain->snapshot(positions);
+                            sendMessage(@{@"snapshot":command[@"snapshot"], @"states":states, @"positions":positions});
                             return;
                         }
 

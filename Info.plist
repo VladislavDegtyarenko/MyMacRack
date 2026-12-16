@@ -5,8 +5,8 @@
     <key>CFBundleIdentifier</key><string>local.tonebar</string>
     <key>CFBundleName</key><string>Tonebar</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.10</string>
-    <key>CFBundleVersion</key><string>10</string>
+    <key>CFBundleShortVersionString</key><string>0.11</string>
+    <key>CFBundleVersion</key><string>11</string>
     <key>LSMinimumSystemVersion</key><string>14.2</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>Tonebar routes system audio through your selected output and measures its level. Audio stays on this Mac and is not saved.</string>

@@ -12,7 +12,7 @@ struct Slot {
     ~Slot() { [window detach]; }
 
     /** Keep a single native editor per instance, independent of the menu panel. */
-    bool open(NSString *name) {
+    bool open(NSString *name, NSArray *position = nil) {
         if (!window) {
             NSView *view = plugin->editor();
             if (!view || view.frame.size.width < 2 || view.frame.size.height < 2) {
@@ -20,6 +20,9 @@ struct Slot {
             }
 
             window = [[TBEditorWindow alloc] initWithProcessor:plugin.get() view:view title:name];
+            if (position.count == 2) {
+                [window restoreTopLeft:NSMakePoint([position[0] doubleValue], [position[1] doubleValue])];
+            }
         }
         return [window present];
     }
@@ -124,11 +127,16 @@ public:
     }
 
     /** Capture native state on the plug-in main thread, never the render worker. */
-    NSDictionary *snapshot() {
+    NSDictionary *snapshot(NSMutableDictionary *positions) {
         NSMutableDictionary *states = [NSMutableDictionary dictionary];
         for (auto &slot : slots) {
             if (!slot->plugin) {
                 continue;
+            }
+
+            if (slot->window) {
+                NSRect frame = slot->window.frame;
+                positions[slot->id] = @[@(NSMinX(frame)), @(NSMaxY(frame))];
             }
 
             NSData *data = slot->plugin->save();
@@ -225,7 +233,7 @@ public:
                     return nil;
                 }
 
-                if (!slot->open(command[@"name"])) {
+                if (!slot->open(command[@"name"], command[@"position"])) {
                     return [NSString stringWithFormat:@"%@ did not provide a usable editor. The effect stays in the chain.",
                             command[@"name"]];
                 }

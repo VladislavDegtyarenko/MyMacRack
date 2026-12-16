@@ -247,6 +247,7 @@ enum SceneState: String, CaseIterable {
         presets = saved?.presets ?? [:]
         copied = saved?.copied ?? []
         if let saved {
+            host?.restorePositions(saved.editorPositions ?? [:])
             live.fixed = saved.fixed
             live.isOn = saved.enabled
             isPinned = saved.pinned

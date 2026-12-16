@@ -37,6 +37,28 @@
     return self;
 }
 
+/** Keep the title bar reachable even when the previous display has been disconnected. */
+- (void)restoreTopLeft:(NSPoint)point {
+    if (!std::isfinite(point.x) || !std::isfinite(point.y)) {
+        return;
+    }
+
+    NSScreen *target = NSScreen.mainScreen;
+    for (NSScreen *screen in NSScreen.screens) {
+        if (NSPointInRect(NSMakePoint(point.x, point.y - 1), screen.frame)) {
+            target = screen;
+            break;
+        }
+    }
+
+    if (target) {
+        NSRect bounds = target.visibleFrame;
+        point.x = MAX(NSMinX(bounds), MIN(point.x, NSMaxX(bounds) - NSWidth(self.frame)));
+        point.y = MIN(NSMaxY(bounds), MAX(point.y, NSMinY(bounds) + NSHeight(self.frame)));
+        [self setFrameTopLeftPoint:point];
+    }
+}
+
 /** Order the requested editor on this Space before activating its process. */
 - (BOOL)present {
     if (!_shown && !_processor->showEditor()) {
