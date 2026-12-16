@@ -40,7 +40,9 @@ int main(int argc, char **argv) {
         [NSApp finishLaunching];
         NSMutableArray *results = [NSMutableArray array];
         NSString *format = @(argv[1]);
-        if ([format isEqual:@"AU"]) {
+        bool nativeMissing = [format isEqual:@"AUReverb2"];
+        bool isAU = nativeMissing || [format isEqual:@"AU"];
+        if (isAU) {
             scanAU(results);
         } else if ([format isEqual:@"CLAP"]) {
             scanCLAP(@"/Library/Audio/Plug-Ins/CLAP/FabFilter Pro-C 3.clap", results);
@@ -49,7 +51,7 @@ int main(int argc, char **argv) {
         }
 
         for (NSDictionary *desc in results) {
-            if ([format isEqual:@"AU"] && ![desc[@"name"] localizedCaseInsensitiveContainsString:@"LowPass"]) {
+            if (isAU && ![desc[@"name"] isEqual:(nativeMissing ? @"AUReverb2" : @"AULowpass")]) {
                 continue;
             }
 
@@ -59,7 +61,8 @@ int main(int argc, char **argv) {
             assert(wrapper->effect);
             auto &effect = *wrapper->effect;
             NSLog(@"Testing %@", desc[@"name"]);
-            if ([format isEqual:@"AU"] && !effect.editor()) {
+            if (nativeMissing) {
+                assert(!effect.editor());
                 NSLog(@"No native AU view");
                 slot.plugin = std::move(wrapper->effect);
             } else {
@@ -84,7 +87,7 @@ int main(int argc, char **argv) {
             assert(slider);
             auto &c = controls[slider.identifier.integerValue];
             assert([c.name localizedCaseInsensitiveContainsString:search.stringValue]);
-            double target = c.minimum;
+            double target = effect.readValue(c.id) == c.minimum ? c.maximum : c.minimum;
             slider.doubleValue = target;
             assert([slider sendAction:slider.action to:slider.target]);
             assert(fabs(effect.readValue(c.id) - target) < 0.0001);

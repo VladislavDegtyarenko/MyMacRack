@@ -8,6 +8,13 @@ import Foundation
         var restored = Selection(fixed: phones.output, restoring: true)
         precondition(restored.resolve([speakers, phones], current: 1, now: 0) == .restore(phones))
         precondition(restored.resolve([speakers, phones], current: 2, now: 1) == .use(phones))
+        var waking = Selection(fixed: phones.output, restoring: true)
+        precondition(waking.resolve([speakers], current: 1, now: 0) == .wait)
+        precondition(waking.resolve([speakers, reconnected], current: 1, now: 4) == .restore(reconnected))
+        precondition(waking.resolve([speakers, reconnected], current: 1, now: 6) == .restore(reconnected))
+        precondition(waking.resolve([speakers, reconnected], current: 3, now: 7) == .use(reconnected))
+        print("PASS wake waits for the fixed UID even when speakers become the default")
+
         var fixed = Selection(fixed: .headphones)
         precondition(fixed.resolve([speakers, phones], current: 2, now: 0) == .use(phones))
         precondition(fixed.resolve([speakers, phones], current: 1, now: 1) == .wait)

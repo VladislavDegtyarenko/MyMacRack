@@ -59,6 +59,9 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
+        let notifications = NSWorkspace.shared.notificationCenter
+        notifications.addObserver(self, selector: #selector(willSleep(_:)), name: NSWorkspace.willSleepNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(didWake(_:)), name: NSWorkspace.didWakeNotification, object: nil)
         rack.attach(AudioSession(transport: chain.memory), saved: saved)
         if store != nil {
             chain.onSnapshot = { [weak self] in self?.save() }
@@ -132,7 +135,16 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    @objc private func willSleep(_ notification: Notification) {
+        rack.session?.sleep()
+    }
+
+    @objc private func didWake(_ notification: Notification) {
+        rack.session?.wake()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         autosave?.invalidate()
         rack.session?.close()
         if store != nil {
@@ -216,6 +228,16 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
             fflush(stdout)
             if rack.live.isOn {
                 activeSeconds += 1
+            }
+
+            if activeSeconds == 5 && CommandLine.arguments.contains("--simulate-sleep") {
+                // In-process notifications exercise the real route without putting the Mac to sleep.
+                let notifications = NSWorkspace.shared.notificationCenter
+                notifications.post(name: NSWorkspace.willSleepNotification, object: nil)
+                session.printDiagnostics()
+                try? await Task.sleep(for: .seconds(4))
+                session.printDiagnostics()
+                notifications.post(name: NSWorkspace.didWakeNotification, object: nil)
             }
 
             if rack.live.issue != nil || activeSeconds >= 18 {

@@ -24,6 +24,7 @@ final class AudioSession {
         route.connectHost(transport)
     }
 
+    private var isSleeping = false
     private var timer: DispatchSourceTimer?
     private var state = State()
     private var selection = Selection()
@@ -78,6 +79,31 @@ final class AudioSession {
         }
         // A pending system privacy prompt may block the HAL. Do not deadlock Quit.
         _ = finished.wait(timeout: .now() + 2)
+    }
+
+    /** Keep the tap muting the direct path while the hardware goes away. */
+    func sleep() {
+        queue.async {
+            guard !self.isSleeping else { return }
+            self.isSleeping = true
+            self.route.suspend()
+            self.onLevels?(nil)
+        }
+    }
+
+    /** Rebind playback by UID even if macOS reuses the same device object. */
+    func wake() {
+        queue.async {
+            guard self.isSleeping else { return }
+            self.isSleeping = false
+            if self.state.isOn {
+                self.selection = Selection(fixed: self.selection.fixed, restoring: true)
+                self.restoreDeadline = nil
+                self.lateSince = nil
+            }
+
+            self.refresh()
+        }
     }
 
     func enable(_ enabled: Bool) {
@@ -169,7 +195,7 @@ final class AudioSession {
 
     func setFormat(rate: Bool, value: Int, for uid: String) {
         queue.async {
-            guard let selected = self.state.selected, selected.output.id == uid else { return }
+            guard !self.isSleeping, let selected = self.state.selected, selected.output.id == uid else { return }
             let previous = rate ? Int(selected.rate) : Int(selected.buffer)
             guard value != previous, (rate ? selected.rates : selected.buffers).contains(value) else { return }
             self.route.fadeAndSuspend()
@@ -212,6 +238,7 @@ final class AudioSession {
     }
 
     private func refresh() {
+        guard !isSleeping else { return }
         let now = ProcessInfo.processInfo.systemUptime
         nextRefresh = now + 0.5
         state.devices = Devices.list()
@@ -297,6 +324,7 @@ final class AudioSession {
     }
 
     private func tick() {
+        guard !isSleeping else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if now >= nextRefresh {
             refresh()
