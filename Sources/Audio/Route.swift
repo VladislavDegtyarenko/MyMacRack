@@ -39,6 +39,22 @@ final class Route {
         activeID = nil
     }
 
+    /** Suppress direct playback even when the saved device is absent at launch. */
+    func waitForOutput(muteDirect: Bool) throws {
+        suspend()
+        guard muteDirect, !capturing else { return }
+
+        // The bridge starts paused and discards input until connect configures playback.
+        do {
+            try tap.prepare(bridge: bridge)
+            try tap.start()
+            capturing = true
+        } catch {
+            tap.stop()
+            throw error
+        }
+    }
+
     /** Starts playback in silence before allowing macOS to suppress the direct signal. */
     @discardableResult func connect(_ device: AudioDevice, gain: Float = 1) throws -> Bool {
         if activeID == device.object, outputRate == device.rate, blockSize == device.buffer, tap.rate == inputRate {

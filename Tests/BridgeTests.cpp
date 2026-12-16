@@ -30,6 +30,13 @@ Block render(Bridge *bridge) {
 
 int main() {
     auto bridge = bridgeCreate();
+    Block beforeConnection{};
+    beforeConnection.fill(0.75f);
+    capture(bridge, beforeConnection);
+    auto waiting = bridgeRead(bridge);
+    assert(!waiting.captured && !waiting.rendered && !waiting.overruns);
+    puts("PASS discard tap input before the first output connects");
+
     bridgeConfigure(bridge, RATE, RATE, FRAMES);
     constexpr unsigned WINDOW_FRAMES = RATE * 700 / 1000;
     bridgeSetWindow(bridge, WINDOW_FRAMES);

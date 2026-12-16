@@ -59,6 +59,14 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
+        if CommandLine.arguments.contains("--check-audio") && CommandLine.arguments.contains("--simulate-missing-output") {
+            saved = Workspace(rack)
+            saved?.shared = []
+            saved?.outputs = [:]
+            saved?.fixed = .interface
+            saved?.enabled = true
+        }
+
         let notifications = NSWorkspace.shared.notificationCenter
         notifications.addObserver(self, selector: #selector(willSleep(_:)), name: NSWorkspace.willSleepNotification, object: nil)
         notifications.addObserver(self, selector: #selector(didWake(_:)), name: NSWorkspace.didWakeNotification, object: nil)
@@ -219,7 +227,28 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
-        session.enable(true)
+        if CommandLine.arguments.contains("--simulate-missing-output") {
+            // The first capture can be delayed by macOS audio authorization.
+            let deadline = ContinuousClock.now + .seconds(30)
+            while !rack.live.waiting && rack.live.issue == nil && ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+
+            try? await Task.sleep(for: .seconds(3))
+            guard rack.live.waiting, rack.live.fixed == .interface, session.isWaitingWithTap() else {
+                print("Missing output check failed", rack.live.issue ?? "Unexpected output",
+                      "enabled", rack.live.isOn, "waiting", rack.live.waiting, "output", rack.output.rawValue)
+                session.printDiagnostics()
+                NSApp.terminate(nil)
+                return
+            }
+
+            print("Waiting for missing output. Selecting System Default.")
+            session.select(nil)
+        } else {
+            session.enable(true)
+        }
+
         var activeSeconds = 0
         for _ in 0..<90 {
             try? await Task.sleep(for: .seconds(1))

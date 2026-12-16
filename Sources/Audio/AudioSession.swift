@@ -250,10 +250,10 @@ final class AudioSession {
         do {
             switch action {
             case .wait:
-                route.suspend()
+                try route.waitForOutput(muteDirect: state.isOn && state.fixed != nil)
                 restoreDeadline = nil
             case .restore(let device):
-                route.suspend()
+                try route.waitForOutput(muteDirect: state.isOn)
                 if let restoreDeadline {
                     if now > restoreDeadline {
                         state.issue = "Cannot restore the selected output. Select it again to retry."
@@ -369,6 +369,15 @@ final class AudioSession {
 
         lastMisses = levels.misses
         onLevels?(levels)
+    }
+
+    /** Check the real tap and the paused bridge during the cold-start diagnostic. */
+    func isWaitingWithTap() -> Bool {
+        queue.sync {
+            let stats = route.levels()
+            return state.isOn && state.waiting && state.selected == nil
+                && route.capturing && stats.captured == 0 && stats.rendered == 0
+        }
     }
 
     /** Print only aggregate counters at the end of an explicit audio check. */
