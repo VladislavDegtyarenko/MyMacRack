@@ -11,20 +11,29 @@ struct Slot {
 
     ~Slot() { [window detach]; }
 
-    /** Keep a single native editor per instance, independent of the menu panel. */
+    /** Keep one window per instance. Only native views receive plugin GUI callbacks. */
     bool open(NSString *name, NSArray *position = nil) {
-        if (!window) {
-            NSView *view = plugin->editor();
-            if (!view || view.frame.size.width < 2 || view.frame.size.height < 2) {
-                return false;
-            }
+        if (window && [window present]) {
+            return true;
+        }
 
-            window = [[TBEditorWindow alloc] initWithProcessor:plugin.get() view:view title:name];
+        auto present = [&](Processor *owner, NSView *view) {
+            window = [[TBEditorWindow alloc] initWithProcessor:owner view:view title:name];
             if (position.count == 2) {
                 [window restoreTopLeft:NSMakePoint([position[0] doubleValue], [position[1] doubleValue])];
             }
+            return bool([window present]);
+        };
+
+        if (!window) {
+            NSView *view = plugin->editor();
+            if (view && view.frame.size.width >= 2 && view.frame.size.height >= 2 && present(plugin.get(), view)) {
+                return true;
+            }
         }
-        return [window present];
+
+        [window detach];
+        return present(nullptr, parameterEditor(plugin.get()));
     }
 };
 

@@ -94,7 +94,7 @@ struct Host : HostObject<IHostApplication, IHostApplication_iid> {
     }
 };
 
-struct Point : HostObject<IParamValueQueue, IParamValueQueue_iid> {
+struct Point final : HostObject<IParamValueQueue, IParamValueQueue_iid> {
     ParamID id = 0;
     ParamValue value = 0;
     ParamID getParameterId() override { return id; }
@@ -108,7 +108,7 @@ struct Point : HostObject<IParamValueQueue, IParamValueQueue_iid> {
 };
 
 struct Changes : HostObject<IParameterChanges, IParameterChanges_iid> {
-    std::array<Point, 512> points;
+    std::vector<Point> points;
     int32 count = 0;
     int32 getParameterCount() override { return count; }
     IParamValueQueue *getParameterData(int32 n) override { return n >= 0 && n < count ? &points[n] : nullptr; }
@@ -257,7 +257,8 @@ struct VST : Processor {
             return false;
         }
 
-        for (int i = 0; i < std::min(512, controller->getParameterCount()); ++i) {
+        int count = controller->getParameterCount();
+        for (int i = 0; i < count; ++i) {
             ParameterInfo info{};
             if (controller->getParameterInfo(i, info) == kResultOk) {
                 auto p = std::make_unique<Handler::Parameter>();
@@ -266,6 +267,7 @@ struct VST : Processor {
             }
         }
 
+        handler.changes.points.resize(handler.parameters.size());
         controller->setComponentHandler(&handler);
         Memory initial;
         if (component->getState(&initial) == kResultOk) {
@@ -407,6 +409,38 @@ struct VST : Processor {
             handler.performEdit(id, value);
         }
         return true;
+    }
+
+    /** Decode the bounded UTF-16 strings supplied by a VST controller. */
+    static NSString *text(const String128 &s) {
+        auto length = std::find(s, s + 128, 0) - s;
+        return [NSString stringWithCharacters:reinterpret_cast<const unichar *>(s) length:length];
+    }
+
+    std::vector<Control> controls() override {
+        std::vector<Control> result;
+        for (int i = 0; i < controller->getParameterCount(); ++i) {
+            ParameterInfo info{};
+            if (controller->getParameterInfo(i, info) ||
+                (info.flags & (ParameterInfo::kIsReadOnly | ParameterInfo::kIsHidden))) {
+                continue;
+            }
+
+            double step = info.stepCount > 0 ? 1.0 / info.stepCount : 0;
+            result.push_back({info.id, text(info.title), 0, 1, info.defaultNormalizedValue, step, text(info.units)});
+        }
+        return result;
+    }
+
+    double readValue(uint32_t id) override { return controller->getParamNormalized(id); }
+
+    bool writeValue(uint32_t id, double value) override {
+        return !controller->setParamNormalized(id, value) && !handler.performEdit(id, value);
+    }
+
+    NSString *displayValue(uint32_t id, double value) override {
+        String128 buffer{};
+        return controller->getParamStringByValue(id, value, buffer) ? nil : text(buffer);
     }
 
     bool changeParameter() override {

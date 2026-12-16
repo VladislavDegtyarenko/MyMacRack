@@ -10,7 +10,7 @@
 /** Keep the editor inside a stable container so AppKit cannot overwrite plug-in size requests. */
 - (instancetype)initWithProcessor:(Processor *)processor view:(NSView *)view title:(NSString *)title {
     NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
-    if (processor->canResize()) {
+    if (!processor || processor->canResize()) {
         style |= NSWindowStyleMaskResizable;
     }
 
@@ -24,7 +24,7 @@
         self.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
         self.contentMinSize = NSMakeSize(MIN(320, rect.size.width), MIN(160, rect.size.height));
         self.delegate = self;
-        view.autoresizingMask = NSViewNotSizable;
+        view.autoresizingMask = processor ? NSViewNotSizable : NSViewWidthSizable | NSViewHeightSizable;
         view.postsFrameChangedNotifications = YES;
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(editorResized:)
                                                  name:NSViewFrameDidChangeNotification object:view];
@@ -61,7 +61,7 @@
 
 /** Order the requested editor on this Space before activating its process. */
 - (BOOL)present {
-    if (!_shown && !_processor->showEditor()) {
+    if (!_shown && _processor && !_processor->showEditor()) {
         return NO;
     }
 
@@ -84,7 +84,9 @@
 - (void)windowWillClose:(NSNotification *)notification {
     if (_shown) {
         _shown = NO;
-        _processor->hideEditor();
+        if (_processor) {
+            _processor->hideEditor();
+        }
     }
 }
 

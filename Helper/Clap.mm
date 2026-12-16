@@ -27,6 +27,16 @@ const clap_plugin_factory_t *openFactory(NSString *path) {
 
 struct Clap : Processor {
     const clap_plugin_t *plugin = nullptr;
+    struct Edit {
+        uint32_t id;
+        std::atomic<double> pending{NAN};
+        std::atomic<double> processing{NAN};
+    };
+    const clap_plugin_params_t *params = nullptr;
+    std::vector<std::unique_ptr<Edit>> edits;
+    std::vector<clap_event_param_value_t> events;
+    std::vector<Edit *> submitted;
+    std::atomic<bool> dirty{false};
     const clap_plugin_gui_t *gui = nullptr;
     const clap_plugin_state_t *state = nullptr;
     const clap_plugin_latency_t *delay = nullptr;
@@ -129,6 +139,22 @@ struct Clap : Processor {
         gui = static_cast<const clap_plugin_gui_t *>(plugin->get_extension(plugin, CLAP_EXT_GUI));
         state = static_cast<const clap_plugin_state_t *>(plugin->get_extension(plugin, CLAP_EXT_STATE));
         delay = static_cast<const clap_plugin_latency_t *>(plugin->get_extension(plugin, CLAP_EXT_LATENCY));
+        params = static_cast<const clap_plugin_params_t *>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
+        if (params) {
+            uint32_t count = params->count(plugin);
+            for (uint32_t i = 0; i < count; ++i) {
+                clap_param_info_t info{};
+                if (params->get_info(plugin, i, &info) && !(info.flags & CLAP_PARAM_IS_READONLY)) {
+                    auto edit = std::make_unique<Edit>();
+                    edit->id = info.id;
+                    edits.push_back(std::move(edit));
+                }
+            }
+
+            events.reserve(edits.size());
+            submitted.reserve(edits.size());
+        }
+
         active = plugin->activate(plugin, rate, 1, MAX_FRAMES);
         return active;
     }
@@ -145,12 +171,102 @@ struct Clap : Processor {
 
         clap_audio_buffer_t in[] = {{input.channels, nullptr, 2, 0, 0}, {sidechain.channels, nullptr, sideChannels, 0, 3}};
         clap_audio_buffer_t out{output.channels, nullptr, 2, 0, 0};
-        clap_input_events_t events{nullptr, [](const clap_input_events_t *) -> uint32_t { return 0; },
-            [](const clap_input_events_t *, uint32_t) -> const clap_event_header_t * { return nullptr; }};
+        collect();
+        clap_input_events_t inputEvents{this,
+            [](const clap_input_events_t *s) -> uint32_t { return static_cast<Clap *>(s->ctx)->events.size(); },
+            [](const clap_input_events_t *s, uint32_t i) -> const clap_event_header_t * {
+                auto &list = static_cast<Clap *>(s->ctx)->events;
+                return i < list.size() ? &list[i].header : nullptr;
+            }};
         clap_output_events_t sent{nullptr, [](const clap_output_events_t *, const clap_event_header_t *) { return true; }};
-        clap_process_t process{time, frames, nullptr, in, &out, inputs, 1, &events, &sent};
+        clap_process_t process{time, frames, nullptr, in, &out, inputs, 1, &inputEvents, &sent};
         time += frames;
-        return plugin->process(plugin, &process) != CLAP_PROCESS_ERROR;
+        bool ok = plugin->process(plugin, &process) != CLAP_PROCESS_ERROR;
+        for (auto edit : submitted) {
+            edit->processing.store(NAN);
+        }
+        return ok;
+    }
+
+    /** Deliver the latest value per parameter without allocating or calling flush during process. */
+    void collect() {
+        events.clear();
+        submitted.clear();
+        if (!dirty.exchange(false)) {
+            return;
+        }
+
+        for (auto &edit : edits) {
+            double value = edit->pending.load();
+            if (!std::isfinite(value)) {
+                continue;
+            }
+
+            edit->processing.store(value);
+            if (!edit->pending.compare_exchange_strong(value, NAN)) {
+                edit->processing.store(NAN);
+                continue;
+            }
+
+            clap_event_param_value_t event{};
+            event.header = {sizeof(event), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, CLAP_EVENT_IS_LIVE};
+            event.param_id = edit->id;
+            event.note_id = event.port_index = event.channel = event.key = -1;
+            event.value = value;
+            events.push_back(event);
+            submitted.push_back(edit.get());
+        }
+    }
+
+    std::vector<Control> controls() override {
+        std::vector<Control> result;
+        for (uint32_t i = 0; params && i < params->count(plugin); ++i) {
+            clap_param_info_t info{};
+            if (!params->get_info(plugin, i, &info) || (info.flags & (CLAP_PARAM_IS_HIDDEN | CLAP_PARAM_IS_READONLY))) {
+                continue;
+            }
+
+            NSString *name = info.module[0] ? [NSString stringWithFormat:@"%s / %s", info.module, info.name] : @(info.name);
+            double step = info.flags & CLAP_PARAM_IS_STEPPED ? 1 : 0;
+            result.push_back({info.id, name, info.min_value, info.max_value, info.default_value, step});
+        }
+        return result;
+    }
+
+    /** Preserve changes while audio is stopped or a render is in progress. */
+    double queued(const Edit &edit) {
+        double value = edit.pending.load();
+        return std::isfinite(value) ? value : edit.processing.load();
+    }
+
+    double readValue(uint32_t id) override {
+        for (auto &edit : edits) {
+            if (edit->id == id) {
+                double value = queued(*edit);
+                if (std::isfinite(value)) {
+                    return value;
+                }
+
+                return params->get_value(plugin, id, &value) ? value : NAN;
+            }
+        }
+        return NAN;
+    }
+
+    bool writeValue(uint32_t id, double value) override {
+        for (auto &edit : edits) {
+            if (edit->id == id) {
+                edit->pending.store(value);
+                dirty.store(true);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    NSString *displayValue(uint32_t id, double value) override {
+        char buffer[256]{};
+        return params->value_to_text(plugin, id, value, buffer, sizeof(buffer)) ? @(buffer) : nil;
     }
 
     NSView *editor() override {
@@ -192,15 +308,42 @@ struct Clap : Processor {
     }
 
     NSData *save() override {
+        NSMutableDictionary *values = [NSMutableDictionary dictionary];
+        for (auto &edit : edits) {
+            double value = state ? queued(*edit) : readValue(edit->id);
+            if (std::isfinite(value)) {
+                values[@(edit->id).stringValue] = @(value);
+            }
+        }
+
         NSMutableData *data = [NSMutableData data];
         clap_ostream_t stream{(__bridge void *)data, [](const clap_ostream_t *s, const void *buffer, uint64_t n) -> int64_t {
             [(__bridge NSMutableData *)s->ctx appendBytes:buffer length:n];
             return n;
         }};
-        return state && state->save(plugin, &stream) ? data : nil;
+        if (state && !state->save(plugin, &stream)) {
+            return nil;
+        }
+
+        if (!values.count) {
+            return state ? data : nil;
+        }
+
+        NSDictionary *parts = @{@"TonebarCLAP1":values, @"native":data};
+        return [NSPropertyListSerialization dataWithPropertyList:parts format:NSPropertyListBinaryFormat_v1_0
+                                                          options:0 error:nil];
     }
 
     bool restore(NSData *data) override {
+        NSDictionary *values = nil;
+        if (data.length >= 8 && !memcmp(data.bytes, "bplist00", 8)) {
+            id parts = [NSPropertyListSerialization propertyListWithData:data options:0 format:nil error:nil];
+            if ([parts isKindOfClass:NSDictionary.class] && [parts[@"TonebarCLAP1"] isKindOfClass:NSDictionary.class]) {
+                values = parts[@"TonebarCLAP1"];
+                data = parts[@"native"];
+            }
+        }
+
         struct Reader { const char *bytes; uint64_t remaining; };
         Reader reader{static_cast<const char *>(data.bytes), data.length};
         clap_istream_t stream{&reader, [](const clap_istream_t *s, void *buffer, uint64_t n) -> int64_t {
@@ -211,27 +354,24 @@ struct Clap : Processor {
             r.remaining -= n;
             return n;
         }};
-        return state && state->load(plugin, &stream);
-    }
-
-    bool changeParameter() override {
-        auto params = static_cast<const clap_plugin_params_t *>(plugin->get_extension(plugin, CLAP_EXT_PARAMS));
-        clap_param_info_t info{};
-        if (!params || !params->get_info(plugin, 0, &info)) {
+        if (state ? !state->load(plugin, &stream) : !values) {
             return false;
         }
 
-        clap_event_param_value_t event{};
-        event.header = {sizeof(event), 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_PARAM_VALUE, 0};
-        event.param_id = info.id;
-        event.cookie = info.cookie;
-        event.note_id = event.port_index = event.channel = event.key = -1;
-        event.value = info.min_value + 0.3 * (info.max_value - info.min_value);
-        clap_input_events_t input{&event, [](const clap_input_events_t *) -> uint32_t { return 1; },
-            [](const clap_input_events_t *s, uint32_t) { return static_cast<const clap_event_header_t *>(s->ctx); }};
-        clap_output_events_t output{nullptr, [](const clap_output_events_t *, const clap_event_header_t *) { return true; }};
-        params->flush(plugin, &input, &output);
+        for (NSString *key in values) {
+            writeValue(uint32_t(key.longLongValue), [values[key] doubleValue]);
+        }
         return true;
+    }
+
+    bool changeParameter() override {
+        auto list = controls();
+        if (list.empty()) {
+            return false;
+        }
+
+        auto &first = list.front();
+        return writeValue(first.id, first.minimum + 0.3 * (first.maximum - first.minimum));
     }
 };
 }

@@ -166,20 +166,68 @@ struct AU : Processor {
         return list && !AudioUnitSetProperty(unit, kAudioUnitProperty_ClassInfo, 0, 0, &value, sizeof(value));
     }
 
-    bool changeParameter() override {
+    std::vector<Control> controls() override {
         UInt32 size = 0;
         AudioUnitGetPropertyInfo(unit, kAudioUnitProperty_ParameterList, 0, 0, &size, nullptr);
-        std::vector<AudioUnitParameterID> ids(size / 4);
+        std::vector<Control> result;
+        std::vector<AudioUnitParameterID> ids(size / sizeof(AudioUnitParameterID));
         AudioUnitGetProperty(unit, kAudioUnitProperty_ParameterList, 0, 0, ids.data(), &size);
         for (auto id : ids) {
             AudioUnitParameterInfo info{};
             size = sizeof(info);
-            if (!AudioUnitGetProperty(unit, kAudioUnitProperty_ParameterInfo, 0, id, &info, &size) &&
-                (info.flags & kAudioUnitParameterFlag_IsWritable) && info.maxValue > info.minValue) {
-                return !AudioUnitSetParameter(unit, id, 0, 0, info.maxValue, 0);
+            if (AudioUnitGetProperty(unit, kAudioUnitProperty_ParameterInfo, 0, id, &info, &size)) {
+                continue;
             }
+
+            NSString *name = @(info.name);
+            if (info.flags & kAudioUnitParameterFlag_HasCFNameString) {
+                name = (info.flags & kAudioUnitParameterFlag_CFNameRelease)
+                    ? CFBridgingRelease(info.cfNameString) : (__bridge NSString *)info.cfNameString;
+            }
+
+            if (!(info.flags & kAudioUnitParameterFlag_IsWritable) ||
+                !(info.flags & kAudioUnitParameterFlag_IsReadable) || info.maxValue <= info.minValue) {
+                continue;
+            }
+
+            NSString *unit = @"";
+            switch (info.unit) {
+                case kAudioUnitParameterUnit_Decibels: unit = @"dB"; break;
+                case kAudioUnitParameterUnit_Hertz: unit = @"Hz"; break;
+                case kAudioUnitParameterUnit_Percent: unit = @"%"; break;
+                case kAudioUnitParameterUnit_Seconds: unit = @"s"; break;
+                case kAudioUnitParameterUnit_Milliseconds: unit = @"ms"; break;
+                default: break;
+            }
+
+            bool stepped = info.unit == kAudioUnitParameterUnit_Boolean || info.unit == kAudioUnitParameterUnit_Indexed;
+            result.push_back({id, name, info.minValue, info.maxValue, info.defaultValue, stepped ? 1.0 : 0.0, unit});
         }
-        return false;
+        return result;
+    }
+
+    double readValue(uint32_t id) override {
+        AudioUnitParameterValue value = 0;
+        return AudioUnitGetParameter(unit, id, 0, 0, &value) ? NAN : value;
+    }
+
+    bool writeValue(uint32_t id, double value) override {
+        return !AudioUnitSetParameter(unit, id, 0, 0, value, 0);
+    }
+
+    NSString *displayValue(uint32_t id, double value) override {
+        AudioUnitParameterValue number = value;
+        AudioUnitParameterStringFromValue query{id, &number, nullptr};
+        UInt32 size = sizeof(query);
+        if (AudioUnitGetProperty(unit, kAudioUnitProperty_ParameterStringFromValue, 0, 0, &query, &size)) {
+            return nil;
+        }
+        return CFBridgingRelease(query.outString);
+    }
+
+    bool changeParameter() override {
+        auto list = controls();
+        return !list.empty() && writeValue(list.front().id, list.front().maximum);
     }
 };
 }

@@ -13,7 +13,18 @@ struct StereoBuffer {
     float *channels[2]{left, right};
 };
 
+struct Control {
+    uint32_t id;
+    NSString *name;
+    double minimum, maximum, initial, step;
+    NSString *unit = @"";
+};
+
 struct Processor {
+    virtual std::vector<Control> controls() = 0;
+    virtual double readValue(uint32_t) = 0;
+    virtual bool writeValue(uint32_t, double) = 0;
+    virtual NSString *displayValue(uint32_t, double) { return nil; }
     virtual ~Processor() = default;
     virtual bool render(StereoBuffer &, StereoBuffer &, unsigned) = 0;
     virtual unsigned latency() { return 0; }
