@@ -31,6 +31,26 @@ import Foundation
         precondition(automatic.resolve([speakers], current: 1, now: 3) == .use(speakers))
         print("PASS default, delayed disconnect, no fallback, UID restore, external selection")
 
+        for steps in [8, 10, 16, 32, 127] {
+            for percent in 0...100 {
+                let target = Double(percent) / 100
+                let rounded = Float((target * Double(steps)).rounded() / Double(steps))
+                var position = VolumePosition(target, now: 0)
+                precondition(position.resolve(0.5, now: 0.02) == target)
+                precondition(position.resolve(Float(target), now: 0.1) == target)
+                precondition(position.resolve(rounded, now: 0.5) == target)
+                precondition(position.resolve(rounded, now: 60) == target)
+                let external = rounded > 0.5 ? rounded - 0.01 : rounded + 0.01
+                precondition(position.resolve(external, now: 61) == nil)
+            }
+        }
+
+        var mismatch = VolumePosition(0.3, now: 0)
+        precondition(mismatch.resolve(0.9, now: 0.5) == nil)
+        var silent = VolumePosition(0, now: 0)
+        precondition(silent.resolve(0.03, now: 0.5) == nil)
+        print("PASS continuous slider, delayed rounding, external changes and rejected levels")
+
         var volume = SoftwareVolume()
         for data in [0x10a00, 0x10a01, 0x10b00, 0x70a00, 0x70a01, 0x70b00] {
             precondition(VolumeKey.handle(subtype: 8, data: data) { volume.apply($0) })

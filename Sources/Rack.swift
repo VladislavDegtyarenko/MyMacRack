@@ -271,7 +271,22 @@ enum SceneState: String, CaseIterable {
         session.monitor(saved: saved)
     }
 
+    private var pendingVolumeRevision: Int?
+
+    /** Ignore queued reports for earlier points in the same drag. */
+    func setVolume(_ value: Double) {
+        device.volume = value
+        let revision = (pendingVolumeRevision ?? live.volumeRevision) + 1
+        pendingVolumeRevision = live.usesSoftware ? nil : revision
+        session?.setVolume(value, for: output.id, revision: revision)
+    }
+
     private func apply(_ state: AudioSession.State) {
+        if state.volumeRevision == pendingVolumeRevision || live.selected?.object != state.selected?.object
+            || live.selected?.output.id != state.selected?.output.id || state.software != nil {
+            pendingVolumeRevision = nil
+        }
+
         switching = false
         if !state.isOn || state.waiting || live.selected?.object != state.selected?.object {
             levels = [MeterReading(), MeterReading()]
@@ -290,7 +305,10 @@ enum SceneState: String, CaseIterable {
             values.volume = software.level
             values.isMuted = software.muted
         } else {
-            values.volume = Double(selected.volume ?? 1)
+            if pendingVolumeRevision == nil {
+                values.volume = state.sliderPosition ?? Double(selected.volume ?? 1)
+            }
+
             values.isMuted = selected.isMuted ?? false
         }
         device = values

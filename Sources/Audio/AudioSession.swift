@@ -8,6 +8,8 @@ final class AudioSession {
         var fixed: Output?
         var selected: AudioDevice?
         var software: SoftwareVolume?
+        var volumeRevision = 0
+        var sliderPosition: Double?
         var usesSoftware: Bool { isOn && !waiting && software != nil }
         var isOn = false
         var waiting = false
@@ -43,6 +45,7 @@ final class AudioSession {
     var onState: ((State) -> Void)?
     var onLevels: ((Levels?) -> Void)?
 
+    private var volumePosition: VolumePosition?
     private var volumes = [String: SoftwareVolume]()
     private var savedFormats = [String: (rate: Int, buffer: Int)]()
 
@@ -149,9 +152,10 @@ final class AudioSession {
         }
     }
 
-    func setVolume(_ value: Double, for uid: String) {
-        adjust(uid, software: { $0.setLevel(value) }) {
-            try Devices.write($0, Devices.volume, Float(value), scope: Devices.outputScope)
+    func setVolume(_ value: Double, for uid: String, revision: Int) {
+        adjust(uid, revision: revision, software: { $0.setLevel(value) }) { [weak self] object in
+            try Devices.write(object, Devices.volume, Float(value), scope: Devices.outputScope)
+            self?.volumePosition = VolumePosition(value, now: ProcessInfo.processInfo.systemUptime)
         }
     }
 
@@ -166,10 +170,19 @@ final class AudioSession {
     }
 
     /** Avoid applying a pending slider event to a newly selected output. */
-    private func adjust(_ uid: String, software: @escaping (inout SoftwareVolume) -> Void,
+    private func adjust(_ uid: String, revision: Int? = nil, software: @escaping (inout SoftwareVolume) -> Void,
                         write: ((AudioObjectID) throws -> Void)?) {
         queue.async {
-            guard let device = self.state.selected, device.output.id == uid, device.object == Devices.current else { return }
+            if let revision {
+                self.state.volumeRevision = revision
+                self.volumePosition = nil
+                self.nextRefresh = 0
+            }
+
+            guard let device = self.state.selected, device.output.id == uid, device.object == Devices.current else {
+                return
+            }
+
             if var value = self.state.software {
                 guard self.state.usesSoftware else { return }
                 software(&value)
@@ -245,6 +258,7 @@ final class AudioSession {
         let action = selection.resolve(state.devices, current: Devices.current, now: now)
         state.fixed = selection.fixed
         state.waiting = true
+        let previousOutput = state.selected
         state.selected = nil
         state.software = nil
         do {
@@ -305,6 +319,16 @@ final class AudioSession {
             } else {
                 fail(error.localizedDescription)
             }
+        }
+
+        state.sliderPosition = nil
+        if let selected = state.selected, let reading = selected.volume,
+           previousOutput?.object == selected.object, previousOutput?.output.id == selected.output.id {
+            state.sliderPosition = volumePosition?.resolve(reading, now: now)
+        }
+
+        if state.sliderPosition == nil {
+            volumePosition = nil
         }
 
         publish()

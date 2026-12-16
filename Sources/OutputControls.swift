@@ -96,10 +96,7 @@ struct OutputControls: View {
                     rack.device.isMuted.toggle()
                     rack.session?.setMuted(rack.device.isMuted, for: rack.output.id)
                 }.disabled(rack.session != nil && !rack.live.usesSoftware && (volumeDisabled || rack.live.selected?.isMuted == nil))
-                LevelSlider(value: Binding(get: { rack.device.volume }, set: {
-                    rack.device.volume = $0
-                    rack.session?.setVolume($0, for: rack.output.id)
-                }), label: "Volume", tint: Color.accent(scheme), thickness: 6)
+                LevelSlider(value: Binding(get: { rack.device.volume }, set: rack.setVolume), label: "Volume", tint: Color.accent(scheme), thickness: 6)
                     .disabled(volumeDisabled)
                     .opacity(rack.device.isMuted || (volumeDisabled) ? 0.42 : 1)
                 Text(volumeDisabled ? "N/A" : rack.device.isMuted ? "Mute" : rack.device.volume.formatted(.percent.precision(.fractionLength(0))))
