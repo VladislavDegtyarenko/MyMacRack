@@ -1,0 +1,82 @@
+name: Release
+run-name: Release v${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number, for example 0.16 or 1.0.1'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate version and set bundle metadata
+        shell: python3 {0}
+        run: |
+          import os
+          import plistlib
+          import re
+          import subprocess
+
+          version = os.environ["VERSION"]
+          pattern = r"(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]?)(?:\.(?:0|[1-9][0-9]?))?"  # Major.minor with optional patch
+          if not re.fullmatch(pattern, version):
+              raise SystemExit("Use a version like 0.16 or 1.0.1 without the v prefix.")
+
+          # Compare versions with an omitted patch as patch zero.
+          def parts(value):
+              major, minor, *patch = map(int, value.split("."))
+              return major, minor, patch[0] if patch else 0
+
+          tags = subprocess.check_output(["git", "tag", "--list", "v*"], text=True).splitlines()
+          with open("Info.plist", "rb") as file:
+              info = plistlib.load(file)
+
+          previous = [info["CFBundleShortVersionString"]]
+          previous.extend(tag[1:] for tag in tags if re.fullmatch(pattern, tag[1:]))
+          latest = max(previous, key=parts)
+          if parts(version) <= parts(latest):
+              raise SystemExit(f"Choose a version newer than {latest}.")
+
+          info["CFBundleShortVersionString"] = version
+          info["CFBundleVersion"] = str(int(info["CFBundleVersion"]) + int(os.environ["GITHUB_RUN_NUMBER"]))
+          with open("Info.plist", "wb") as file:
+              plistlib.dump(info, file)
+
+      - name: Run tests
+        run: ./test.sh
+
+      - name: Build and package for Apple Silicon
+        run: |
+          ./build.sh
+          app=build/Tonebar.app
+          lipo "$app/Contents/MacOS/Tonebar" -verify_arch arm64
+          lipo "$app/Contents/Helpers/TonebarChain" -verify_arch arm64
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$VERSION"
+          ditto -c -k --keepParent "$app" "Tonebar-$VERSION-arm64.zip"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" "Tonebar-$VERSION-arm64.zip" \
+            --target "$GITHUB_SHA" --title "Tonebar $VERSION" --generate-notes
