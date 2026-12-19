@@ -37,6 +37,6 @@ struct EngineControl: View {
         }
         .buttonStyle(.plain)
         .disabled(rack.switching || (!rack.live.isOn && (rack.live.selected == nil || rack.hostFailed)))
-        .help(rack.live.isOn ? "Stop capture and restore direct playback" : "Route system audio through Tonebar")
+        .help(rack.live.isOn ? "Stop capture and restore direct playback" : "Route system audio through MyMacRack")
     }
 }

@@ -1,0 +1,64 @@
+![MyMacRack in black and light themes with a sample three-effect chain](docs/MyMacRack.png)
+
+# MyMacRack
+
+*Your Mac. Your plugins. Your sound.*
+
+MyMacRack applies audio effects to your Mac’s stereo output. Open the waveform icon in the menu bar to run music, calls and browser audio through the same chain of Audio Unit (AU), VST3 and CLAP plug-ins.
+
+Use one chain everywhere or keep different settings for speakers and headphones. The plug-ins in the screenshot are examples and are sold or distributed separately.
+
+## Project layout
+
+| Path | Purpose |
+| --- | --- |
+| `Sources/` | Menu bar panel, device selection, presets and session storage |
+| `Sources/Audio/` | System capture, playback, volume and meters |
+| `Helper/` | Separate process that runs the effects and their editors |
+| `Vendor/` | CLAP and VST3 headers and licenses |
+| `Tests/` | Audio, state, recovery and plug-in checks |
+
+## Build and launch
+
+Use an Apple Silicon Mac with macOS 14.2 or later and current Xcode Command Line Tools. The build uses Swift and C++. No audio driver is required.
+
+Quit the previous build before upgrading so it can save the latest plug-in settings. From the repository root, run the following commands.
+
+```sh
+./build.sh
+./test.sh
+open build/MyMacRack.app
+```
+
+Local builds use an ad hoc signature and are not notarized by Apple. The first launch imports your previous session if the new workspace does not exist. The original file stays in place.
+
+## Set up your first chain
+
+1. Click the waveform in the menu bar. Choose the system default or a specific output. Selecting a device also changes the macOS output.
+2. Click **Enable audio** and allow system audio recording when macOS asks. Start at a low volume. Check that the meters respond to playback.
+3. Choose **Global** to share a chain across outputs or **Device** for the selected output only.
+4. Click the empty chain or **Add Effect**. Select an installed plug-in. Use **Rescan** if you just installed it.
+5. Drag effects into order. Adjust **Dry/Wet** to blend the original and processed signals. Use the power button on a row to bypass that effect.
+6. Save a named preset to reuse a copy of the chain. Loading the preset and editing the copy leaves the saved preset intact.
+
+If a fixed output disconnects, playback stays muted until it returns or you select another output. For devices without hardware volume control, software attenuation works while processing is active. Volume keys on those devices require Accessibility permission. **Lower the hardware level before stopping processing**, since direct playback removes software attenuation.
+
+## How audio and settings work
+
+Core Audio taps capture system output. MyMacRack sends audio blocks through shared memory to MyMacRackChain, which processes effects in order. The app measures peak and root mean square (RMS) levels before output volume. Click either meter to reset both channels.
+
+If an effect fails to load, **Mute & Ask** keeps playback silent until you choose an action. **Auto Bypass** skips the failed effect. The app tries one automatic restart if the helper crashes.
+
+MyMacRack saves chains, plug-in state, presets and settings to `~/Library/Application Support/MyMacRack/Workspace-v1.plist`. Quit the app before copying or restoring this file. Keep the same plug-ins installed to reopen their settings.
+
+## Develop and test
+
+Start with [GitHub Issues](https://github.com/VladislavDegtyarenko/MyMacRack/issues). Run `./test.sh` after changes. For plug-in or session changes, build the app and run the relevant checks in a logged-in macOS session with Pro-Q 4 AU, Pro-C 3 CLAP and ValhallaSupermassive VST3 installed.
+
+```sh
+bash Tests/plugins.sh
+bash Tests/parameters.sh
+bash Tests/daily.sh
+```
+
+See the [changelog](CHANGELOG.md) for version history and manual release instructions.

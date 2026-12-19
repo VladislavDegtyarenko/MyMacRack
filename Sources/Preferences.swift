@@ -40,10 +40,10 @@ struct Preferences: View {
                     }
                 }
                 Button("Show panel", action: preview)
-                Text(rack.session == nil ? "Design preview" : "Enable audio in the panel to route system sound through Tonebar. Turn it off to restore direct playback.")
+                Text(rack.session == nil ? "Design preview" : "Enable audio in the panel to route system sound through MyMacRack. Turn it off to restore direct playback.")
                     .foregroundStyle(.secondary).font(.callout)
             }
-            Button("Quit Tonebar") { NSApplication.shared.terminate(nil) }
+            Button("Quit MyMacRack") { NSApplication.shared.terminate(nil) }
                 .keyboardShortcut("q")
         }
         .formStyle(.grouped).frame(width: 420, height: 624)

@@ -4,7 +4,7 @@
 #include <memory>
 
 int main() {
-    auto link = std::make_unique<tonebar::Transport>();
+    auto link = std::make_unique<mymacrack::Transport>();
     float samples[2]{0.25, -0.5};
     for (unsigned n = 0; n < 128; ++n) {
         samples[0] = n;

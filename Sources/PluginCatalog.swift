@@ -60,8 +60,8 @@ enum PluginCatalog {
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             guard process.terminationStatus == 0,
-                  let line = data.split(separator: 10).last(where: { $0.starts(with: "TONEBAR ".utf8) }) else { return nil }
-            return try JSONDecoder().decode([Plugin].self, from: Data(line.dropFirst(8)))
+                  let line = data.split(separator: 10).last(where: { $0.starts(with: ChainHost.replyPrefix) }) else { return nil }
+            return try JSONDecoder().decode([Plugin].self, from: Data(line.dropFirst(ChainHost.replyPrefix.count)))
         } catch {
             return nil
         }

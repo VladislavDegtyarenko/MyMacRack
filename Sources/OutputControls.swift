@@ -114,7 +114,7 @@ struct OutputControls: View {
                             rack.syncVolumeKeys()
                         }
                         .controlSize(.small)
-                        .help("Allow Tonebar in Privacy & Security > Accessibility, then retry.")
+                        .help("Allow MyMacRack in Privacy & Security > Accessibility, then retry.")
                     }
                 }
                 .font(.system(size: 11))
@@ -122,7 +122,7 @@ struct OutputControls: View {
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     rack.syncVolumeKeys()
                 }
-                Text("Stopping Tonebar restores full device output.")
+                Text("Stopping MyMacRack restores full device output.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             } else if rack.live.selected?.volume == nil && rack.live.selected != nil {
                 Text("Enable audio to use software volume.")

@@ -1,5 +1,5 @@
 
-extension Tonebar {
+extension MyMacRack {
     /** Exercise real editors and persistence in a private bundle with audio capture off. */
     private func checkDaily() async {
         setbuf(stdout, nil)

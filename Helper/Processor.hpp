@@ -7,7 +7,7 @@
 #include <memory>
 #include <vector>
 
-using tonebar::MAX_FRAMES;
+using mymacrack::MAX_FRAMES;
 struct StereoBuffer {
     float left[MAX_FRAMES]{}, right[MAX_FRAMES]{};
     float *channels[2]{left, right};

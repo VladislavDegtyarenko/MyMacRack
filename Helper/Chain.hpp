@@ -6,7 +6,7 @@
 struct Slot {
     NSString *id;
     Instance plugin;
-    TBEditorWindow *window = nil;
+    MMREditorWindow *window = nil;
     Mix mix;
 
     ~Slot() { [window detach]; }
@@ -18,7 +18,7 @@ struct Slot {
         }
 
         auto present = [&](Processor *owner, NSView *view) {
-            window = [[TBEditorWindow alloc] initWithProcessor:owner view:view title:name];
+            window = [[MMREditorWindow alloc] initWithProcessor:owner view:view title:name];
             if (position.count == 2) {
                 [window restoreTopLeft:NSMakePoint([position[0] doubleValue], [position[1] doubleValue])];
             }
@@ -38,7 +38,7 @@ struct Slot {
 };
 
 class Chain {
-    tonebar::Transport *link;
+    mymacrack::Transport *link;
     std::thread worker;
     std::atomic<bool> running{false};
     std::atomic<bool> processing{false};
@@ -121,7 +121,7 @@ class Chain {
     }
 
 public:
-    explicit Chain(tonebar::Transport *transport) : link(transport) {}
+    explicit Chain(mymacrack::Transport *transport) : link(transport) {}
     ~Chain() { stop(); }
 
     /** Report unavailable slots by instance, even when two effects share a name. */

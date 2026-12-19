@@ -1,6 +1,6 @@
 #include "EditorWindow.hpp"
 
-@implementation TBEditorWindow {
+@implementation MMREditorWindow {
     Processor *_processor;
     NSView *_editor;
     BOOL _sizing;

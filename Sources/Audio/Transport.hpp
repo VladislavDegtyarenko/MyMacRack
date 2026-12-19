@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cstring>
 
-namespace tonebar {
+namespace mymacrack {
 constexpr unsigned MAX_FRAMES = 8192;
 constexpr unsigned SLOT_COUNT = 16;
 constexpr unsigned PIPELINE = 2;

@@ -2,7 +2,8 @@ import Foundation
 
 /** Audio moves through shared memory. The pipes carry only control messages. */
 final class ChainHost {
-    static var executable: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/TonebarChain") }
+    static let replyPrefix = "MYMACRACK ".utf8
+    static var executable: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/MyMacRackChain") }
     private var process = Process()
     var editorPID: pid_t? { process.isRunning ? process.processIdentifier : nil }
     private var commands = Pipe()
@@ -11,8 +12,8 @@ final class ChainHost {
     private var missing = Set<UUID>()
     var onLoading: ((Bool) -> Void)?
     var onUnavailable: ((Set<UUID>) -> Void)?
-    private let queue = DispatchQueue(label: "local.tonebar.commands")
-    private let name = "/tb" + UUID().uuidString.prefix(23)
+    private let queue = DispatchQueue(label: "local.mymacrack.commands")
+    private let name = "/mmr" + UUID().uuidString.prefix(23)
     private(set) var memory: UnsafeMutableRawPointer?
     private var revision: UInt64 = 0
     private var previous = [Effect]()
@@ -152,8 +153,8 @@ final class ChainHost {
                     while let end = pending.firstIndex(of: 10) {
                         let line = pending.prefix(upTo: end)
                         pending.removeSubrange(...end)
-                        guard line.starts(with: "TONEBAR ".utf8),
-                              let reply = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(8))) as? [String: Any] else { continue }
+                        guard line.starts(with: ChainHost.replyPrefix),
+                              let reply = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(ChainHost.replyPrefix.count))) as? [String: Any] else { continue }
                         if let number = reply["snapshot"] as? Int, let encoded = reply["states"] as? [String: String] {
                             let points = reply["positions"] as? [String: [Double]] ?? [:]
                             self?.receive(number, encoded: encoded, points: points)

@@ -30,6 +30,20 @@ import Foundation
         precondition(loaded?.shared.first?.state == Data([1, 2]))
         precondition(loaded?.outputs[rack.output.id]?.effects.last?.state == Data([5]))
         precondition(loaded?.presets["Night"]?.first?.state == Data([1, 2]))
+        let folder = file.appendingPathExtension("migration")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let target = folder.appendingPathComponent("Workspace-v1.plist")
+        let migrated = WorkspaceStore(url: target, legacyURL: file)
+        let imported = try migrated.load()
+        precondition(imported == final)
+        precondition(FileManager.default.contentsEqual(atPath: file.path, andPath: target.path))
+        var edited = final
+        edited.rms = 1234
+        migrated.save(edited, wait: true) { preconditionFailure("Cannot save migrated workspace") }
+        let reopened = try WorkspaceStore(url: target, legacyURL: file).load()
+        let original = try WorkspaceStore(url: file).load()
+        precondition(reopened == edited && original == final)
+        print("PASS one-time migration, original session preserved")
         print("PASS independent snapshots, presets, clipboard, settings and ordered writes")
     }
 

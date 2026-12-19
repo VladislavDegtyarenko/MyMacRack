@@ -20,15 +20,15 @@ final class SystemTap {
         var id: AudioObjectID = 0
         var size = UInt32(MemoryLayout.size(ofValue: id))
         try AudioFailure.check(AudioObjectGetPropertyData(Devices.system, &address, UInt32(MemoryLayout.size(ofValue: pid)),
-                                                          &pid, &size, &id), "Cannot identify Tonebar")
-        guard id != 0 else { throw AudioFailure(message: "Cannot exclude Tonebar from capture.") }
+                                                          &pid, &size, &id), "Cannot identify MyMacRack")
+        guard id != 0 else { throw AudioFailure(message: "Cannot exclude MyMacRack from capture.") }
         return id
     }
 
     /** The original stays audible until the private device starts reading. */
     func prepare(bridge: OpaquePointer) throws {
         let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [try processID()])
-        description.name = "Tonebar System Audio"
+        description.name = "MyMacRack System Audio"
         description.isPrivate = true
         description.muteBehavior = .mutedWhenTapped
         try AudioFailure.check(AudioHardwareCreateProcessTap(description, &tap), "Cannot access system audio")
@@ -40,8 +40,8 @@ final class SystemTap {
         }
 
         let properties: [String: Any] = [
-            kAudioAggregateDeviceUIDKey: "local.tonebar.tap.\(UUID().uuidString)",
-            kAudioAggregateDeviceNameKey: "Tonebar Capture",
+            kAudioAggregateDeviceUIDKey: "local.mymacrack.tap.\(UUID().uuidString)",
+            kAudioAggregateDeviceNameKey: "MyMacRack Capture",
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,
             kAudioAggregateDeviceTapAutoStartKey: false,

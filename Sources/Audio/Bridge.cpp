@@ -53,7 +53,7 @@ struct Bridge {
     double ratio = 1;
     double phase = 0;
     bool primed = false;
-    tonebar::Transport *link = nullptr;
+    mymacrack::Transport *link = nullptr;
     uint64_t sequence = 0;
     uint64_t audibleRoute = 0;
     uint32_t device = 0;
@@ -81,7 +81,7 @@ void bridgeDevice(Bridge *bridge, uint32_t device) {
 }
 
 void bridgeConnect(Bridge *bridge, void *memory) {
-    bridge->link = static_cast<tonebar::Transport *>(memory);
+    bridge->link = static_cast<mymacrack::Transport *>(memory);
 }
 
 /** Publish a bounded post-meter gain without blocking the render thread. */

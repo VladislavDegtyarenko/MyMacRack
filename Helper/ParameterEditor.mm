@@ -1,10 +1,10 @@
 #include "EditorWindow.hpp"
 
-@interface TBParameterEditor : NSView <NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate>
+@interface MMRParameterEditor : NSView <NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate>
 - (instancetype)initWithProcessor:(Processor *)processor;
 @end
 
-@implementation TBParameterEditor {
+@implementation MMRParameterEditor {
     Processor *_processor;
     std::vector<Control> _controls;
     std::vector<size_t> _rows;
@@ -181,5 +181,5 @@
 
 /** Use only the parameters exposed by this running instance. */
 NSView *parameterEditor(Processor *processor) {
-    return [[TBParameterEditor alloc] initWithProcessor:processor];
+    return [[MMRParameterEditor alloc] initWithProcessor:processor];
 }

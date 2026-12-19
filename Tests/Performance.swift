@@ -1,5 +1,5 @@
 
-extension Tonebar {
+extension MyMacRack {
     /** Exercise UI and autosave on the main thread while the synthetic device renders. */
     private func checkPerformance() async {
         setbuf(stdout, nil)

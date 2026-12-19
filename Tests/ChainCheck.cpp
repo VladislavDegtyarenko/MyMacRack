@@ -8,8 +8,8 @@
 #include <string>
 
 int main(int argc, char **argv) {
-    std::string name = "/tbtest" + std::to_string(getpid());
-    auto link = static_cast<tonebar::Transport *>(transportCreate(name.c_str()));
+    std::string name = "/mmrtest" + std::to_string(getpid());
+    auto link = static_cast<mymacrack::Transport *>(transportCreate(name.c_str()));
     assert(link);
     int commands[2], responses[2];
     assert(pipe(commands) == 0 && pipe(responses) == 0);
@@ -31,7 +31,7 @@ int main(int argc, char **argv) {
         char answer[2048];
         do {
             assert(fgets(answer, sizeof(answer), reply));
-        } while (strncmp(answer, "TONEBAR ", 8));
+        } while (strncmp(answer, "MYMACRACK ", sizeof("MYMACRACK ") - 1));
         puts(answer);
         assert(strstr(answer, expected));
     };

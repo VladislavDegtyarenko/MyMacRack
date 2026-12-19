@@ -5,7 +5,7 @@
 /** Isolate protocol messages from text printed by third-party libraries. */
 static void sendMessage(id object) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:object options:0 error:nil];
-    printf("TONEBAR %.*s\n", int(data.length), static_cast<const char *>(data.bytes));
+    printf("MYMACRACK %.*s\n", int(data.length), static_cast<const char *>(data.bytes));
     fflush(stdout);
 }
 
@@ -37,13 +37,13 @@ int main(int argc, char **argv) {
             return 2;
         }
         // The parent owns this name across helper restarts.
-        void *mapping = mmap(nullptr, sizeof(tonebar::Transport), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        void *mapping = mmap(nullptr, sizeof(mymacrack::Transport), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         close(fd);
         if (mapping == MAP_FAILED) {
             return 3;
         }
 
-        auto chain = new Chain(static_cast<tonebar::Transport *>(mapping));
+        auto chain = new Chain(static_cast<mymacrack::Transport *>(mapping));
         __block NSString *failure = nil;
         [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *) {
             if (NSString *issue = chain->idle()) {

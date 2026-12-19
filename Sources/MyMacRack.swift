@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main @MainActor
-final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let rack = Rack()
     private let chain = ChainHost()
     private var store: WorkspaceStore?
@@ -15,7 +15,7 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     static func main() {
         let app = NSApplication.shared
-        let delegate = Tonebar()
+        let delegate = MyMacRack()
         app.setActivationPolicy(.accessory)
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
@@ -88,7 +88,7 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         #endif
         applyTheme(rack.theme)
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "Tonebar")
+        item.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "MyMacRack")
         item.button?.action = #selector(togglePanel)
         item.button?.target = self
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -103,11 +103,11 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.delegate = self
         panel.isReleasedWhenClosed = false
-        panel.title = "Tonebar"
+        panel.title = "MyMacRack"
         let height = (NSScreen.main?.visibleFrame.height ?? 850) - 24
         let root = PanelView(rack: rack, openEditor: showEditor, settings: showSettings,
                              closeUnused: closeUnusedEditors, themeChanged: applyTheme,
-                             maxHeight: height).tonebarTheme(rack)
+                             maxHeight: height).myMacRackTheme(rack)
         let host = NSHostingView(rootView: root)
         host.sizingOptions = [.preferredContentSize, .minSize, .maxSize]
         panel.contentView = host
@@ -139,7 +139,7 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /** Save UI settings even if the helper has stopped responding. */
     private func save(wait: Bool = false) {
         store?.save(Workspace(rack), wait: wait) { [weak self] in
-            self?.rack.saveIssue = "Cannot save Tonebar settings. Check available disk space."
+            self?.rack.saveIssue = "Cannot save MyMacRack settings. Check available disk space."
         }
     }
 
@@ -252,7 +252,7 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         var activeSeconds = 0
         for _ in 0..<90 {
             try? await Task.sleep(for: .seconds(1))
-            print("Tonebar", rack.output.rawValue, rack.live.isOn, rack.live.waiting,
+            print("MyMacRack", rack.output.rawValue, rack.live.isOn, rack.live.waiting,
                   rack.live.issue ?? rack.hostIssue ?? "OK", rack.levels.map { $0.peak })
             fflush(stdout)
             if rack.live.isOn {
@@ -284,7 +284,7 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
             menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
-            menu.addItem(withTitle: "Quit Tonebar", action: #selector(NSApp.terminate(_:)), keyEquivalent: "q")
+            menu.addItem(withTitle: "Quit MyMacRack", action: #selector(NSApp.terminate(_:)), keyEquivalent: "q")
             item.menu = menu
             item.button?.performClick(nil)
             item.menu = nil
@@ -341,8 +341,8 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func showSettings() {
-        showWindow("settings", title: "Tonebar Settings",
-                   content: Preferences(rack: rack, preview: showPanel).tonebarTheme(rack))
+        showWindow("settings", title: "MyMacRack Settings",
+                   content: Preferences(rack: rack, preview: showPanel).myMacRackTheme(rack))
     }
 
     private func showEditor(_ effect: Effect) {
@@ -352,7 +352,7 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         showWindow(effect.id.uuidString, title: "\(effect.plugin.rawValue) · Preview",
-                   content: Editor(rack: rack, id: effect.id).tonebarTheme(rack))
+                   content: Editor(rack: rack, id: effect.id).myMacRackTheme(rack))
     }
 
     private func showWindow<Content: View>(_ key: String, title: String, content: Content) {
@@ -398,7 +398,7 @@ final class Tonebar: NSObject, NSApplicationDelegate, NSWindowDelegate {
 }
 
 #if TEST_WINDOWS
-extension Tonebar {
+extension MyMacRack {
     /** Exercise only this app's own windows and model, without system audio. */
     private func checkWindows() async {
         try? await Task.sleep(for: .milliseconds(300))

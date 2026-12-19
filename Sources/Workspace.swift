@@ -48,16 +48,36 @@ struct Workspace: Codable, Equatable {
 /** Serialize writes and atomically replace the last complete session. */
 final class WorkspaceStore {
     private let url: URL
-    private let queue = DispatchQueue(label: "local.tonebar.save", qos: .utility)
+    private let queue = DispatchQueue(label: "local.mymacrack.save", qos: .utility)
     private var last: Workspace?
 
-    init(url: URL = URL.applicationSupportDirectory.appending(path: "Tonebar/Workspace-v1.plist")) {
+    private let legacyURL: URL?
+
+    /** Keep test sessions isolated from the installed app. */
+    init(url: URL, legacyURL: URL? = nil) {
+        self.legacyURL = legacyURL
         self.url = url
+    }
+
+    /** Import the last session once and leave the original available for rollback. */
+    convenience init() {
+        let support = URL.applicationSupportDirectory
+        self.init(url: support.appending(path: "MyMacRack/Workspace-v1.plist"),
+                  legacyURL: support.appending(path: "Tonebar/Workspace-v1.plist"))
     }
 
     /** Preserve an unreadable session before allowing the next save. */
     func load() throws -> Workspace? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let files = FileManager.default
+        if !files.fileExists(atPath: url.path) {
+            guard let legacyURL, files.fileExists(atPath: legacyURL.path) else {
+                return nil
+            }
+
+            try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try files.copyItem(at: legacyURL, to: url)
+        }
+
         let data = try Data(contentsOf: url)
         do {
             last = try PropertyListDecoder().decode(Workspace.self, from: data)

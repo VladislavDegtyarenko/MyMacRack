@@ -12,7 +12,7 @@ void *transportCreate(const char *name) {
         return nullptr;
     }
 
-    size_t bytes = sizeof(tonebar::Transport);
+    size_t bytes = sizeof(mymacrack::Transport);
     void *memory = MAP_FAILED;
     if (ftruncate(fd, bytes) == 0) {
         memory = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
@@ -24,16 +24,16 @@ void *transportCreate(const char *name) {
         return nullptr;
     }
 
-    return new (memory) tonebar::Transport();
+    return new (memory) mymacrack::Transport();
 }
 
 void transportRelease(void *memory, const char *name) {
     shm_unlink(name);
-    munmap(memory, sizeof(tonebar::Transport));
+    munmap(memory, sizeof(mymacrack::Transport));
 }
 
 void transportUpdate(void *memory, uint64_t revision) {
-    auto link = static_cast<tonebar::Transport *>(memory);
+    auto link = static_cast<mymacrack::Transport *>(memory);
     link->approvedOutput.store(0);
     link->revision.store(revision);
     link->route.fetch_add(1);
@@ -41,7 +41,7 @@ void transportUpdate(void *memory, uint64_t revision) {
 
 /** Only a confirmed chain can produce audio on its selected output. */
 void transportApprove(void *memory, uint64_t revision, uint32_t device) {
-    auto link = static_cast<tonebar::Transport *>(memory);
+    auto link = static_cast<mymacrack::Transport *>(memory);
     if (link->revision.load() == revision) {
         link->approvedOutput.store(device);
     }

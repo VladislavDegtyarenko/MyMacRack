@@ -9,5 +9,5 @@ for format in AU CLAP VST3; do
     build/PluginCheck "$format"
 done
 clang++ -std=c++20 Tests/ChainCheck.cpp Sources/Audio/Transport.cpp -o build/ChainCheck
-build/ChainCheck "$PWD/build/Tonebar.app/Contents/Helpers/TonebarChain" windows
+build/ChainCheck "$PWD/build/MyMacRack.app/Contents/Helpers/MyMacRackChain" windows
 bash Tests/recovery.sh

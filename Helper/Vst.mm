@@ -74,16 +74,16 @@ struct Memory : HostObject<IBStream, IBStream_iid> {
 
 struct Host : HostObject<IHostApplication, IHostApplication_iid> {
     tresult getName(String128 name) override {
-        memcpy(name, u"Tonebar", sizeof(u"Tonebar"));
+        memcpy(name, u"MyMacRack", sizeof(u"MyMacRack"));
         return kResultOk;
     }
     tresult createInstance(TUID cid, TUID iid, void **object) override {
         *object = nullptr;
         FUnknown *instance = nullptr;
         if (!memcmp(cid, IMessage_iid, 16)) {
-            instance = new tonebar::vst::Message;
+            instance = new mymacrack::vst::Message;
         } else if (!memcmp(cid, IAttributeList_iid, 16)) {
-            instance = new tonebar::vst::Attributes;
+            instance = new mymacrack::vst::Attributes;
         } else {
             return kNoInterface;
         }

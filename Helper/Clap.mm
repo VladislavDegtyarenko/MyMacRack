@@ -75,7 +75,7 @@ struct Clap : Processor {
         return !strcmp(name, CLAP_EXT_GUI) ? &callbacks : nullptr;
     }
 
-    clap_host_t host{CLAP_VERSION, this, "Tonebar", "Tonebar", "", "0.7",
+    clap_host_t host{CLAP_VERSION, this, "MyMacRack", "MyMacRack", "", "0.7",
         extension,
         [](const clap_host_t *) {}, [](const clap_host_t *) {},
         [](const clap_host_t *h) { static_cast<Clap *>(h->host_data)->needsCallback.store(true); }};

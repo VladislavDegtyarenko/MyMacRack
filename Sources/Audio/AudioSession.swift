@@ -16,7 +16,7 @@ final class AudioSession {
         var issue: String?
     }
 
-    private let queue = DispatchQueue(label: "local.tonebar.audio")
+    private let queue = DispatchQueue(label: "local.mymacrack.audio")
     private let route = Route()
 
     private let hasTransport: Bool

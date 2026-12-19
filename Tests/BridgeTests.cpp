@@ -158,7 +158,7 @@ int main() {
         assert(recovered[2 * i + 1] == -recovered[2 * i] / 2);
     }
     puts("PASS left impulse, RMS window, overflow recovery");
-    auto link = std::make_unique<tonebar::Transport>();
+    auto link = std::make_unique<mymacrack::Transport>();
     bridgeConnect(bridge, link.get());
     bridgeDevice(bridge, 41);
     bridgeConfigure(bridge, RATE, RATE, FRAMES);

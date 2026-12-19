@@ -20,7 +20,7 @@ extension Color {
 
 extension View {
     /** Use the chosen appearance consistently in every preview window. */
-    func tonebarTheme(_ rack: Rack) -> some View {
+    func myMacRackTheme(_ rack: Rack) -> some View {
         modifier(PreviewTheme(rack: rack))
     }
 

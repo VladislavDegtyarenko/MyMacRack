@@ -6,7 +6,7 @@
 #include <variant>
 #include <vector>
 
-namespace tonebar::vst {
+namespace mymacrack::vst {
 using namespace Steinberg;
 using namespace Steinberg::Vst;
 
