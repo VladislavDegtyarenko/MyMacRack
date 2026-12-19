@@ -17,3 +17,4 @@ for name in RackTests AudioTests; do
         "Tests/$name.swift" -o "build/$name"
     "build/$name"
 done
+swift -module-cache-path build/Modules Tests/UpdatePolicy.swift

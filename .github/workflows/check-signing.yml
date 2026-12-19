@@ -1,0 +1,29 @@
+name: Verify Sparkle signing
+on:
+  push:
+    branches: [feature/sparkle-updates]
+    paths: ['.github/workflows/check-signing.yml', 'Tools/SignUpdate.sh']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      VERSION: '0.15'
+      SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: ./test.sh
+      - name: Package a local test build
+        run: |
+          export SPARKLE_FEED_URL="https://example.invalid/appcast.xml"
+          ./build.sh
+          mkdir -p dist
+          ditto -c -k --keepParent build/MyMacRack.app "dist/MyMacRack-$VERSION-arm64.zip"
+      - name: Sign and validate without publishing
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: bash Tools/SignUpdate.sh

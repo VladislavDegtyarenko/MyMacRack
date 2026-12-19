@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Preferences: View {
     @Bindable var rack: Rack
+    @ObservedObject var updates: Updates
     let preview: () -> Void
     let about: () -> Void
     @State private var rms = ""
@@ -43,6 +44,16 @@ struct Preferences: View {
                 Button("Show panel", action: preview)
                 Text(rack.session == nil ? "Design preview" : "Enable audio in the panel to route system sound through MyMacRack. Turn it off to restore direct playback.")
                     .foregroundStyle(.secondary).font(.callout)
+            }
+            if updates.isConfigured {
+                Section("Updates") {
+                    Toggle("Automatically check for updates", isOn: Binding(
+                        get: { updates.automatic }, set: updates.setAutomatic
+                    ))
+                    .toggleStyle(.checkbox)
+                    Button("Check for Updates…", action: updates.check)
+                        .disabled(!updates.canCheck)
+                }
             }
             HStack {
                 Button("About MyMacRack", action: about)

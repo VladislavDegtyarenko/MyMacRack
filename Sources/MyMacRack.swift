@@ -3,6 +3,7 @@ import SwiftUI
 @main @MainActor
 final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let rack = Rack()
+    private let updates = Updates()
     private let chain = ChainHost()
     private var store: WorkspaceStore?
     private var autosave: Timer?
@@ -73,6 +74,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifications.addObserver(self, selector: #selector(didWake(_:)), name: NSWorkspace.didWakeNotification, object: nil)
         rack.attach(AudioSession(transport: chain.memory), saved: saved)
         if store != nil {
+            updates.start(rack: rack)
             chain.onSnapshot = { [weak self] in self?.save() }
             autosave = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
                 Task { @MainActor in
@@ -358,7 +360,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func showSettings() {
         showWindow("settings", title: "MyMacRack Settings",
-                   content: Preferences(rack: rack, preview: showPanel, about: showAbout).myMacRackTheme(rack))
+                   content: Preferences(rack: rack, updates: updates, preview: showPanel, about: showAbout).myMacRackTheme(rack))
     }
 
     private func showEditor(_ effect: Effect) {
