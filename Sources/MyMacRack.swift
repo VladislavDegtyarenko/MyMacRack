@@ -89,10 +89,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         #endif
         applyTheme(rack.theme)
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        let symbol = NSImage(systemSymbolName: "slider.vertical.3", accessibilityDescription: "MyMacRack")
-            ?? NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: "MyMacRack")
-        symbol?.isTemplate = true
-        item.button?.image = symbol
+        item.button?.image = AppIcon.menuBarIcon
         appIcon = AppIcon()
         item.button?.action = #selector(togglePanel)
         item.button?.target = self
