@@ -8,6 +8,7 @@ struct PluginPicker: View {
     @State private var hovering = false
     @State private var search = ""
     @State private var format = "All"
+    @FocusState private var searchFocused: Bool
     @State private var isFavoritesOnly = false
     @AppStorage("plugin-grouping") private var grouping = PluginGrouping.none
 
@@ -22,6 +23,36 @@ struct PluginPicker: View {
             (query.isEmpty || "\(plugin.name) \(plugin.vendor)".localizedCaseInsensitiveContains(query))
         }
         return grouping.sections(for: choices)
+    }
+
+    private func searchField(_ results: [PluginGrouping.Section]) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Search effects or manufacturers", text: $search)
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+                .onSubmit {
+                    if let first = results.lazy.flatMap(\.plugins).first(where: { $0.restriction == nil }) {
+                        choose(first)
+                    }
+                }
+            if !search.isEmpty {
+                IconButton(symbol: "xmark.circle.fill", label: "Clear search") {
+                    search = ""
+                    searchFocused = true
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 34)
+        .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 9))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(searchFocused ? accent : .clear)
+                .allowsHitTesting(false)
+        }
     }
 
     var body: some View {
@@ -55,12 +86,7 @@ struct PluginPicker: View {
         .popover(isPresented: $visible) {
             let results = sections
             VStack(spacing: 10) {
-                TextField("Search effects or manufacturers", text: $search)
-                    .onSubmit {
-                        if let first = results.lazy.flatMap(\.plugins).first(where: { $0.restriction == nil }) {
-                            choose(first)
-                        }
-                    }
+                searchField(results)
 
                 HStack(spacing: 8) {
                     Picker("Catalog", selection: $isFavoritesOnly) {
