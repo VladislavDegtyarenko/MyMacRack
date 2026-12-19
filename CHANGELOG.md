@@ -2,7 +2,7 @@
 
 История восстановлена по сохранённым исходникам. Даты соответствуют локальным снимкам или архивам сборок.
 
-## Следующий выпуск
+## 0.16 (2026-12-19)
 
 Приложение и процесс эффектов получили имена MyMacRack и MyMacRackChain. При первом запуске приложение копирует прежнюю сессию в `~/Library/Application Support/MyMacRack/Workspace-v1.plist`. Исходный файл сохраняется. В описаниях прошлых версий используется новое название.
 
@@ -12,7 +12,7 @@
 
 ## Как выпустить версию
 
-В [Actions → Release](https://github.com/VladislavDegtyarenko/MyMacRack/actions/workflows/release.yml) выберите **Run workflow**, ветку `main` и новую версию без префикса `v`, например `0.16` или `1.0.1`.
+В [Actions → Release](https://github.com/VladislavDegtyarenko/MyMacRack/actions/workflows/release.yml) выберите **Run workflow**, ветку `main` и новую версию без префикса `v`, например `0.17` или `1.0.1`.
 
 Для подписи нужны секрет GitHub Actions `SPARKLE_PRIVATE_KEY` и переменная `SPARKLE_PUBLIC_KEY` для MyMacRack. GitHub проверяет версию, запускает тесты и собирает приложение для Apple Silicon. После успешной сборки он создаёт тег и публикует подписанный ZIP и подписанный список обновлений `appcast.xml` с описанием изменений в GitHub Releases. Номер версии меняется только в сборке. Файлы `Info.plist` и `CHANGELOG.md` в ветке `main` обновляются вручную.
 
