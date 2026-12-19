@@ -1,0 +1,30 @@
+name: Check adaptive icon
+on:
+  push:
+    branches: [feature/adaptive-app-icon]
+    paths: ['Assets/**', 'Tools/**', '.github/workflows/icons.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  icons:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile light and dark icons
+        run: |
+          xcodebuild -version
+          mkdir -p build
+          swift Tools/RenderIcons.swift
+          bash Tools/CompileIcon.sh
+          plutil -p build/catalog/metadata.plist
+          xcrun assetutil --info build/catalog/Assets.car > build/catalog/details.json
+          ls -l build/catalog
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyMacRack-icons
+          path: build/catalog/
+          retention-days: 2

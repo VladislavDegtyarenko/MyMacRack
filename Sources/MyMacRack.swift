@@ -9,6 +9,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let panel = PanelWindow(contentRect: .zero, styleMask: [.borderless, .fullSizeContentView],
                                     backing: .buffered, defer: false)
     private var item: NSStatusItem!
+    private var appIcon: AppIcon?
     private var windows = [String: NSWindow]()
     private var panelOrigin = NSPoint.zero
     private var localMonitor: Any?
@@ -89,6 +90,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         applyTheme(rack.theme)
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "MyMacRack")
+        appIcon = AppIcon(button: item.button)
         item.button?.action = #selector(togglePanel)
         item.button?.target = self
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -153,6 +155,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
+        appIcon?.stop()
         autosave?.invalidate()
         rack.session?.close()
         if store != nil {
