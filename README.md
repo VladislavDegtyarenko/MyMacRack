@@ -43,7 +43,7 @@ Local builds only show these controls when both `SPARKLE_PUBLIC_KEY` and `SPARKL
 1. Click the slider icon in the menu bar. Choose the system default or a specific output. Selecting a device also changes the macOS output.
 2. Click the power button next to **MyMacRack** and allow system audio recording when macOS asks. Start at a low volume. Check that the meters respond to playback.
 3. Choose **Global** to share a chain across outputs or **Device** for the selected output only.
-4. Click the empty chain or **Add Effect**. Select an installed plug-in. Use **Rescan** if you just installed it.
+4. Click the empty chain or **Add Effect**. Search and filter installed plug-ins by format. Use the grouping menu to browse by vendor or effect type, or choose **No Grouping** for a flat list. Click the star next to a plug-in to mark or unmark it, and switch between **All Effects** and **Favorites** as needed. MyMacRack remembers your grouping and favorites. Use **Rescan** if you just installed a plug-in.
 5. Drag effects into order. Adjust **Dry/Wet** to blend the original and processed signals. Use the power button on a row to bypass that effect.
 6. Save a named preset to reuse a copy of the chain. Loading the preset and editing the copy leaves the saved preset intact.
 

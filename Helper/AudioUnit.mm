@@ -7,6 +7,44 @@ static NSString *identifier(AudioComponentDescription d) {
     return [NSString stringWithFormat:@"%08x%08x%08x", d.componentType, d.componentSubType, d.componentManufacturer];
 }
 
+/** Audio Units share an effect type code. Apple defines subtypes for its built-in effects. */
+static NSArray<NSString *> *effectCategories(AudioComponentDescription d) {
+    if (d.componentManufacturer != kAudioUnitManufacturer_Apple) {
+        return @[];
+    }
+
+    switch (d.componentSubType) {
+    case kAudioUnitSubType_ParametricEQ:
+    case kAudioUnitSubType_GraphicEQ:
+    case kAudioUnitSubType_NBandEQ:
+        return @[@"EQ"];
+    case kAudioUnitSubType_BandPassFilter:
+    case kAudioUnitSubType_HighPassFilter:
+    case kAudioUnitSubType_LowPassFilter:
+    case kAudioUnitSubType_HighShelfFilter:
+    case kAudioUnitSubType_LowShelfFilter:
+    case kAudioUnitSubType_AUFilter:
+        return @[@"Filter"];
+    case kAudioUnitSubType_PeakLimiter:
+    case kAudioUnitSubType_DynamicsProcessor:
+    case kAudioUnitSubType_MultiBandCompressor:
+        return @[@"Dynamics"];
+    case kAudioUnitSubType_Delay:
+    case kAudioUnitSubType_SampleDelay:
+        return @[@"Delay"];
+    case kAudioUnitSubType_Reverb2:
+    case kAudioUnitSubType_MatrixReverb:
+        return @[@"Reverb"];
+    case kAudioUnitSubType_Distortion:
+        return @[@"Distortion"];
+    case kAudioUnitSubType_Pitch:
+    case kAudioUnitSubType_NewTimePitch:
+        return @[@"Pitch Shift"];
+    default:
+        return @[];
+    }
+}
+
 void scanAU(NSMutableArray *results) {
     for (auto type : {kAudioUnitType_Effect, kAudioUnitType_MusicEffect}) {
         AudioComponentDescription match{type, 0, 0, 0, 0};
@@ -21,7 +59,8 @@ void scanAU(NSMutableArray *results) {
             NSString *full = CFBridgingRelease(label);
             NSArray *parts = [full componentsSeparatedByString:@": "];
             [results addObject:@{@"format":@"AU", @"key":identifier(d), @"name":parts.lastObject,
-                                 @"vendor":parts.count > 1 ? parts.firstObject : @"", @"path":@""}];
+                                 @"vendor":parts.count > 1 ? parts.firstObject : @"", @"path":@"",
+                                 @"categories":effectCategories(d)}];
         }
     }
 }
