@@ -4,7 +4,7 @@
 
 *Your Mac. Your plugins. Your sound.*
 
-MyMacRack applies audio effects to your Mac’s stereo output. Open the waveform icon in the menu bar to run music, calls and browser audio through the same chain of Audio Unit (AU), VST3 and CLAP plug-ins.
+MyMacRack applies audio effects to your Mac’s stereo output. Open the slider icon in the menu bar to run music, calls and browser audio through the same chain of Audio Unit (AU), VST3 and CLAP plug-ins.
 
 Use one chain everywhere or keep different settings for speakers and headphones. The plug-ins in the screenshot are examples and are sold or distributed separately.
 
@@ -34,14 +34,14 @@ Local builds use an ad hoc signature and are not notarized by Apple. The first l
 
 ## Updates
 
-The current private releases require a manual download. Install the first build with a reachable signed update feed manually. In that build, open **Settings → Updates** to check immediately or enable daily checks. Checks are off by default. You choose when to install. If audio processing is active, confirm the restart. MyMacRack cancels the restart if it cannot save the session.
+Install the first Sparkle-enabled release manually from [GitHub Releases](https://github.com/VladislavDegtyarenko/MyMacRack/releases). In that build, open **Settings → Updates** to check immediately or enable daily checks. Checks are off by default. You choose when to install. If audio processing is active, confirm the restart. MyMacRack cancels the restart if it cannot save the session.
 
 Local builds only show these controls when both `SPARKLE_PUBLIC_KEY` and `SPARKLE_FEED_URL` are supplied to `./build.sh`. Use a signed feed accessible without GitHub credentials. Never embed a private key or an access token in the app.
 
 ## Set up your first chain
 
-1. Click the waveform in the menu bar. Choose the system default or a specific output. Selecting a device also changes the macOS output.
-2. Click **Enable audio** and allow system audio recording when macOS asks. Start at a low volume. Check that the meters respond to playback.
+1. Click the slider icon in the menu bar. Choose the system default or a specific output. Selecting a device also changes the macOS output.
+2. Click the power button next to **MyMacRack** and allow system audio recording when macOS asks. Start at a low volume. Check that the meters respond to playback.
 3. Choose **Global** to share a chain across outputs or **Device** for the selected output only.
 4. Click the empty chain or **Add Effect**. Select an installed plug-in. Use **Rescan** if you just installed it.
 5. Drag effects into order. Adjust **Dry/Wet** to blend the original and processed signals. Use the power button on a row to bypass that effect.

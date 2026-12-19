@@ -11,6 +11,16 @@ import SwiftUI
         render(PanelView(rack: hardware).myMacRackTheme(hardware), to: folder.appendingPathComponent("Audio.png"))
         hardware.session?.close()
 
+        // Preview the button states without starting capture or changing the output.
+        for theme in [Theme.black, .light] {
+            hardware.theme = theme
+            for enabled in [false, true] {
+                hardware.live.isOn = enabled
+                let name = "Power-\(theme.rawValue)-\(enabled ? "on" : "off").png"
+                render(PanelView(rack: hardware).myMacRackTheme(hardware), to: folder.appendingPathComponent(name))
+            }
+        }
+
         let rack = Rack()
         rack.theme = .black
         rack.isAnimating = false

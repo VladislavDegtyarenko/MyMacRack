@@ -42,7 +42,7 @@ struct Preferences: View {
                     }
                 }
                 Button("Show panel", action: preview)
-                Text(rack.session == nil ? "Design preview" : "Enable audio in the panel to route system sound through MyMacRack. Turn it off to restore direct playback.")
+                Text(rack.session == nil ? "Design preview" : "Click the power button next to MyMacRack to process system audio. Click again to restore direct playback.")
                     .foregroundStyle(.secondary).font(.callout)
             }
             if updates.isConfigured {
