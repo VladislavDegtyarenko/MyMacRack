@@ -8,6 +8,7 @@ struct PluginPicker: View {
     @State private var hovering = false
     @State private var search = ""
     @State private var format = "All"
+    @FocusState private var searchFocused: Bool
 
     private var empty: Bool { rack.effects.isEmpty }
     private var accent: Color { Color.accent(scheme) }
@@ -16,6 +17,36 @@ struct PluginPicker: View {
         return catalog.filter { plugin in
             (format == "All" || format == plugin.format) &&
             (search.isEmpty || (plugin.name + " " + plugin.vendor).localizedCaseInsensitiveContains(search))
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Search effects or manufacturers", text: $search)
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+                .onSubmit {
+                    if let first = choices.first(where: { $0.restriction == nil }) {
+                        choose(first)
+                    }
+                }
+            if !search.isEmpty {
+                IconButton(symbol: "xmark.circle.fill", label: "Clear search") {
+                    search = ""
+                    searchFocused = true
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 34)
+        .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 9))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(searchFocused ? accent : .clear)
+                .allowsHitTesting(false)
         }
     }
 
@@ -49,12 +80,7 @@ struct PluginPicker: View {
         .disabled(rack.session != nil && (rack.hostFailed || rack.live.selected == nil))
         .popover(isPresented: $visible) {
             VStack(spacing: 10) {
-                TextField("Search effects or manufacturers", text: $search)
-                    .onSubmit {
-                        if let first = choices.first(where: { $0.restriction == nil }) {
-                            choose(first)
-                        }
-                    }
+                searchField
                 Picker("Format", selection: $format) {
                     ForEach(["All", "AU", "CLAP", "VST3"], id: \.self) { Text($0) }
                 }.pickerStyle(.segmented).labelsHidden()
