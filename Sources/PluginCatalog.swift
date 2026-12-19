@@ -1,10 +1,75 @@
 import Foundation
 
+enum PluginGrouping: String, CaseIterable {
+    case none = "No Grouping"
+    case vendor = "Vendor"
+    case effectType = "Effect Type"
+
+    struct Section: Identifiable {
+        let title: String?
+        let plugins: [Plugin]
+        var id: String? { title }
+    }
+
+    /** Preserve catalog order within each section and keep missing metadata visible. */
+    func sections(for plugins: [Plugin]) -> [Section] {
+        guard !plugins.isEmpty else { return [] }
+        guard self != .none else { return [Section(title: nil, plugins: plugins)] }
+
+        let fallback = self == .vendor ? "Unknown Vendor" : "Uncategorized"
+        let groups = Dictionary(grouping: plugins) { plugin in
+            let vendor = plugin.vendor.trimmingCharacters(in: .whitespacesAndNewlines)
+            switch self {
+            case .none: return fallback
+            case .vendor: return vendor.isEmpty ? fallback : vendor
+            case .effectType: return plugin.categories?.lazy.compactMap(Self.categoryName(for:)).first ?? fallback
+            }
+        }
+        return groups.map { Section(title: $0.key, plugins: $0.value) }.sorted {
+            ($0.title ?? "").localizedStandardCompare($1.title ?? "") == .orderedAscending
+        }
+    }
+
+    /** Normalize format-specific tags and skip generic markers such as VST3's Fx. */
+    private static func categoryName(for tag: String) -> String? {
+        switch tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "eq", "equalizer": "EQ"
+        case "dynamics", "compressor", "expander", "gate", "limiter", "de-esser", "transient-shaper": "Dynamics"
+        case "modulation", "chorus", "flanger", "phaser", "tremolo": "Modulation"
+        case "pitch shift", "pitch-shifter", "pitch-correction", "frequency-shifter": "Pitch Shift"
+        case "tools", "utility": "Utility"
+        case "delay": "Delay"
+        case "reverb": "Reverb"
+        case "filter": "Filter"
+        case "distortion": "Distortion"
+        case "analyzer": "Analyzer"
+        case "restoration": "Restoration"
+        case "mastering": "Mastering"
+        case "multi-effects": "Multi-effects"
+        case "mixing": "Mixing"
+        case "bass": "Bass"
+        case "channel strip": "Channel Strip"
+        case "drums": "Drums"
+        case "generator": "Generator"
+        case "guitar": "Guitar"
+        case "microphone": "Microphone"
+        case "network": "Network"
+        case "spatial": "Spatial"
+        case "vocals": "Vocals"
+        case "surround": "Surround"
+        default: nil
+        }
+    }
+}
+
 /** Scan each binary in a short-lived process so a broken bundle cannot crash a running chain. */
 enum PluginCatalog {
-    private static let cache = "plugin-catalog-v1"
+    private static let cache = "plugin-catalog-v2"
+    static var needsRefresh: Bool { UserDefaults.standard.data(forKey: cache) == nil }
+
     static var saved: [Plugin] {
-        guard let data = UserDefaults.standard.data(forKey: cache) else { return [] }
+        let defaults = UserDefaults.standard
+        guard let data = defaults.data(forKey: cache) ?? defaults.data(forKey: "plugin-catalog-v1") else { return [] }
         return (try? JSONDecoder().decode([Plugin].self, from: data)) ?? []
     }
 

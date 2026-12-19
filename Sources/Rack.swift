@@ -26,6 +26,8 @@ struct Plugin: Hashable, Codable {
     var vendor = ""
     var path = ""
     var key = ""
+    var categories: [String]?
+    var favoriteID: String { key.isEmpty ? "preview:\(format):\(name)" : "\(format):\(key)" }
     var rawValue: String { vendor == "FabFilter" && !name.hasPrefix(vendor) ? "FabFilter " + name : name }
     var fields: [String: String] {
         ["name": name, "format": format, "vendor": vendor, "path": path, "key": key]
@@ -42,10 +44,10 @@ struct Plugin: Hashable, Codable {
         }
     }
 
-    static let equalizer = Plugin(name: "FabFilter Pro-Q 4", format: "AU")
-    static let compressor = Plugin(name: "FabFilter Pro-C 3", format: "CLAP")
-    static let reverb = Plugin(name: "ValhallaSupermassive", format: "VST3")
-    static let filter = Plugin(name: "Low Pass Filter", format: "AU")
+    static let equalizer = Plugin(name: "FabFilter Pro-Q 4", format: "AU", vendor: "FabFilter", categories: ["EQ"])
+    static let compressor = Plugin(name: "FabFilter Pro-C 3", format: "CLAP", vendor: "FabFilter", categories: ["compressor"])
+    static let reverb = Plugin(name: "ValhallaSupermassive", format: "VST3", vendor: "Valhalla DSP", categories: ["Reverb"])
+    static let filter = Plugin(name: "Low Pass Filter", format: "AU", categories: ["Filter"])
     static let allCases = [equalizer, compressor, reverb, filter]
 
     var artwork: Plugin {
@@ -184,6 +186,17 @@ enum SceneState: String, CaseIterable {
     var catalog = [Plugin]()
     var scanning = false
     var skipped = 0
+    private static let FAVORITES_KEY = "favorite-plugin-ids"
+    private(set) var favoritePluginIDs = Set(UserDefaults.standard.stringArray(forKey: FAVORITES_KEY) ?? [])
+
+    func toggleFavorite(_ plugin: Plugin) {
+        let id = plugin.favoriteID
+        if favoritePluginIDs.remove(id) == nil {
+            favoritePluginIDs.insert(id)
+        }
+
+        UserDefaults.standard.set(favoritePluginIDs.sorted(), forKey: Self.FAVORITES_KEY)
+    }
 
     func scan() {
         guard !scanning else { return }

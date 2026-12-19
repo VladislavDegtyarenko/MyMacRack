@@ -388,12 +388,24 @@ void scanCLAP(NSString *path, NSMutableArray *results) {
             continue;
         }
 
+        NSMutableArray<NSString *> *categories = [NSMutableArray array];
+        bool isEffect = false;
         for (auto feature = d->features; *feature; ++feature) {
             if (!strcmp(*feature, CLAP_PLUGIN_FEATURE_AUDIO_EFFECT)) {
-                [results addObject:@{@"format":@"CLAP", @"key":@(d->id), @"name":@(d->name),
-                                     @"vendor":@(d->vendor ?: ""), @"path":path}];
-                break;
+                isEffect = true;
+            } else if (strcmp(*feature, CLAP_PLUGIN_FEATURE_SURROUND)) {
+                NSString *tag = @(*feature);
+                if (!tag) {
+                    continue;
+                }
+
+                [categories addObject:tag];
             }
+        }
+
+        if (isEffect) {
+            [results addObject:@{@"format":@"CLAP", @"key":@(d->id), @"name":@(d->name),
+                                 @"vendor":@(d->vendor ?: ""), @"path":path, @"categories":categories}];
         }
     }
 }

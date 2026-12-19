@@ -9,18 +9,23 @@ struct PluginPicker: View {
     @State private var search = ""
     @State private var format = "All"
     @FocusState private var searchFocused: Bool
+    @State private var isFavoritesOnly = false
+    @AppStorage("plugin-grouping") private var grouping = PluginGrouping.none
 
     private var empty: Bool { rack.effects.isEmpty }
     private var accent: Color { Color.accent(scheme) }
-    private var choices: [Plugin] {
+    private var sections: [PluginGrouping.Section] {
         let catalog = rack.session == nil ? Plugin.allCases : rack.catalog
-        return catalog.filter { plugin in
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let choices = catalog.filter { plugin in
             (format == "All" || format == plugin.format) &&
-            (search.isEmpty || (plugin.name + " " + plugin.vendor).localizedCaseInsensitiveContains(search))
+            (!isFavoritesOnly || rack.favoritePluginIDs.contains(plugin.favoriteID)) &&
+            (query.isEmpty || "\(plugin.name) \(plugin.vendor)".localizedCaseInsensitiveContains(query))
         }
+        return grouping.sections(for: choices)
     }
 
-    private var searchField: some View {
+    private func searchField(_ results: [PluginGrouping.Section]) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
@@ -29,7 +34,7 @@ struct PluginPicker: View {
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 .onSubmit {
-                    if let first = choices.first(where: { $0.restriction == nil }) {
+                    if let first = results.lazy.flatMap(\.plugins).first(where: { $0.restriction == nil }) {
                         choose(first)
                     }
                 }
@@ -79,36 +84,47 @@ struct PluginPicker: View {
         .help("Add an effect to the chain")
         .disabled(rack.session != nil && (rack.hostFailed || rack.live.selected == nil))
         .popover(isPresented: $visible) {
+            let results = sections
             VStack(spacing: 10) {
-                searchField
+                searchField(results)
+
+                HStack(spacing: 8) {
+                    Picker("Catalog", selection: $isFavoritesOnly) {
+                        Text("All Effects").tag(false)
+                        Text("Favorites").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+
+                    Picker("Group by", selection: $grouping) {
+                        ForEach(PluginGrouping.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                    .help("Group effects by vendor or effect type")
+                }
+
                 Picker("Format", selection: $format) {
                     ForEach(["All", "AU", "CLAP", "VST3"], id: \.self) { Text($0) }
                 }.pickerStyle(.segmented).labelsHidden()
 
-                List(choices, id: \.self) { plugin in
-                    Button { choose(plugin) } label: {
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(plugin.name).lineLimit(1)
-                                Text(plugin.vendor).font(.caption).foregroundStyle(.secondary)
-                                if let reason = plugin.restriction {
-                                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                                        Image(systemName: "exclamationmark.triangle.fill")
-                                            .foregroundStyle(.yellow.opacity(0.8))
-                                            .accessibilityHidden(true)
-                                        Text(reason).fixedSize(horizontal: false, vertical: true)
-                                    }
-                                    .font(.caption)
-                                }
+                if results.isEmpty {
+                    Text(emptyMessage)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        ForEach(results) { group in
+                            if let title = group.title {
+                                Section(title) { rows(group.plugins) }
+                            } else {
+                                rows(group.plugins)
                             }
-                            Spacer()
-                            Text(plugin.format).font(.caption.bold()).foregroundStyle(.secondary)
                         }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .disabled(plugin.restriction != nil)
-                    .help(plugin.restriction ?? "Add and open \(plugin.rawValue)")
                 }
 
                 if rack.session != nil {
@@ -123,14 +139,74 @@ struct PluginPicker: View {
                         Button("Rescan") { rack.scan() }.disabled(rack.scanning)
                     }.font(.caption)
                 }
-            }.padding(14).frame(width: 336, height: 382)
+            }.padding(14).frame(width: 356, height: 420)
+        }
+    }
+
+    private var emptyMessage: String {
+        if rack.scanning {
+            return "Scanning plug-ins…"
+        }
+
+        if isFavoritesOnly && rack.favoritePluginIDs.isEmpty {
+            return "Use the star next to an effect to add it to Favorites."
+        }
+
+        return "No matching effects"
+    }
+
+    private func rows(_ plugins: [Plugin]) -> some View {
+        ForEach(plugins, id: \.self) { plugin in
+            let isFavorite = rack.favoritePluginIDs.contains(plugin.favoriteID)
+            let variant = "\(plugin.rawValue) (\(plugin.format))"
+            let favoriteAction = isFavorite ? "Remove \(variant) from Favorites" : "Add \(variant) to Favorites"
+            HStack(spacing: 8) {
+                Button { choose(plugin) } label: {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(plugin.name).lineLimit(1)
+                            if !plugin.vendor.isEmpty {
+                                Text(plugin.vendor).font(.caption).foregroundStyle(.secondary)
+                            }
+                            if let reason = plugin.restriction {
+                                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .foregroundStyle(.yellow.opacity(0.8))
+                                        .accessibilityHidden(true)
+                                    Text(reason).fixedSize(horizontal: false, vertical: true)
+                                }
+                                .font(.caption)
+                            }
+                        }
+                        Spacer()
+                        Text(plugin.format).font(.caption.bold()).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(plugin.restriction != nil)
+                .accessibilityLabel("Add \(variant)")
+                .help(plugin.restriction ?? "Add and open \(variant)")
+
+                IconButton(
+                    symbol: isFavorite ? "star.fill" : "star",
+                    label: favoriteAction,
+                    color: isFavorite ? accent : .secondary
+                ) {
+                    rack.toggleFavorite(plugin)
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityAction(named: Text(favoriteAction)) {
+                rack.toggleFavorite(plugin)
+            }
         }
     }
 
     private func present() {
         search = ""
         visible = true
-        if rack.session != nil && rack.catalog.isEmpty {
+        if rack.session != nil && (rack.catalog.isEmpty || PluginCatalog.needsRefresh) {
             rack.scan()
         }
     }

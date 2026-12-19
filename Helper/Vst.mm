@@ -460,13 +460,30 @@ void scanVST(NSString *path, NSMutableArray *results) {
     }
     PFactoryInfo info{};
     factory->getFactoryInfo(&info);
+    IPluginFactory2 *extended = nullptr;
+    factory->queryInterface(IPluginFactory2_iid, (void **)&extended);
     for (int i = 0; i < factory->countClasses(); ++i) {
         PClassInfo d{};
         if (!factory->getClassInfo(i, &d) && !strcmp(d.category, kVstAudioEffectClass)) {
+            NSString *vendor = @(info.vendor) ?: @"";
+            NSArray<NSString *> *categories = @[];
+            PClassInfo2 details{};
+            if (extended && !extended->getClassInfo2(i, &details)) {
+                if (details.vendor[0]) {
+                    vendor = @(details.vendor) ?: vendor;
+                }
+
+                categories = [@(details.subCategories) componentsSeparatedByString:@"|"] ?: @[];
+            }
+
             [results addObject:@{@"format":@"VST3", @"key":classKey(d.cid), @"name":@(d.name),
-                                 @"vendor":@(info.vendor), @"path":path}];
+                                 @"vendor":vendor, @"path":path, @"categories":categories}];
         }
     }
+    if (extended) {
+        extended->release();
+    }
+
     factory->release();
 }
 
