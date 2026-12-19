@@ -11,6 +11,7 @@ struct Workspace: Codable, Equatable {
     var pinned: Bool
     var theme: Theme
     var autoBypass: Bool
+    var globalBypassMode: GlobalBypassMode?
     var holdEnabled: Bool
     var holdSeconds: Double
     var rms: Double
@@ -39,6 +40,7 @@ struct Workspace: Codable, Equatable {
         pinned = rack.isPinned
         theme = rack.theme
         autoBypass = rack.isAutoBypass
+        globalBypassMode = rack.globalBypassMode
         holdEnabled = rack.holdEnabled
         holdSeconds = rack.holdSeconds
         rms = rack.rmsMilliseconds

@@ -1,6 +1,7 @@
 #pragma once
 #include "EditorWindow.hpp"
-#include "Mix.hpp"
+#include "GlobalBypass.hpp"
+#include <numeric>
 #include <thread>
 
 struct Slot {
@@ -44,11 +45,31 @@ class Chain {
     std::atomic<bool> processing{false};
     std::atomic<bool> renderFailed{false};
     std::vector<std::shared_ptr<Slot>> slots;
-    StereoBuffer dry, wet;
+    StereoBuffer input, dry, wet;
+    GlobalBypass bypass;
+    std::atomic<BypassMode> bypassMode{BypassMode::active};
     double rate = 0;
     uint64_t revision = 0;
     NSArray *configuration = @[];
     bool automatic = false;
+
+    /** Render the loaded slots into a copy of the input for the global mix. */
+    bool render(unsigned frames) {
+        std::copy_n(input.left, frames, dry.left);
+        std::copy_n(input.right, frames, dry.right);
+        for (auto &slot : slots) {
+            if (!slot->plugin) {
+                continue;
+            }
+
+            if (!slot->plugin->render(dry, wet, frames)) {
+                return false;
+            }
+
+            slot->mix.blend(dry.channels, wet.channels, frames);
+        }
+        return true;
+    }
 
     /** Keep the command thread responsible for lifecycle, never block the device thread. */
     void stop() {
@@ -86,26 +107,23 @@ class Chain {
                 reply->frames = request->frames;
                 reply->rate = rate;
                 for (unsigned i = 0; i < request->frames; ++i) {
-                    dry.left[i] = request->samples[2 * i];
-                    dry.right[i] = request->samples[2 * i + 1];
+                    input.left[i] = request->samples[2 * i];
+                    input.right[i] = request->samples[2 * i + 1];
                 }
 
-                for (auto &slot : slots) {
-                    if (!slot->plugin) {
-                        continue;
-                    }
-
-                    if (!slot->plugin->render(dry, wet, request->frames)) {
-                        renderFailed.store(true);
-                        break;
-                    }
-                    slot->mix.blend(dry.channels, wet.channels, request->frames);
+                if (!renderFailed.load() && !bypass.process(bypassMode.load(), input.channels, dry.channels,
+                                                           request->frames, [&] { return render(request->frames); })) {
+                    renderFailed.store(true);
                 }
 
                 if (!renderFailed.load()) {
-                    for (unsigned i = 0; i < request->frames; ++i) {
-                        reply->samples[2 * i] = dry.left[i];
-                        reply->samples[2 * i + 1] = dry.right[i];
+                    if (bypass.usesUndelayedInput()) {
+                        std::copy_n(request->samples, 2 * request->frames, reply->samples);
+                    } else {
+                        for (unsigned i = 0; i < request->frames; ++i) {
+                            reply->samples[2 * i] = input.left[i];
+                            reply->samples[2 * i + 1] = input.right[i];
+                        }
                     }
                     link->output.publish();
                 }
@@ -161,11 +179,13 @@ public:
         NSArray *items = command[@"effects"];
         double hz = [command[@"rate"] doubleValue];
         uint64_t nextRevision = [command[@"revision"] unsignedLongLongValue];
+        const auto MODE = BypassMode([command[@"globalBypass"] intValue]);
         if (nextRevision == revision && running && items.count == slots.size()) {
             for (unsigned i = 0; i < items.count; ++i) {
                 slots[i]->mix.target.store(wetAmount(items[i]));
             }
             configuration = items;
+            bypassMode.store(MODE);
             return nil;
         }
 
@@ -220,6 +240,8 @@ public:
         for (unsigned i = 0; i < next.size(); ++i) {
             next[i]->mix.prepare(latencies[i], hz, wetAmount(items[i]));
         }
+        bypass.prepare(std::accumulate(latencies.begin(), latencies.end(), 0u), hz, MODE);
+        bypassMode.store(MODE);
 
         configuration = items;
         slots = std::move(next);
@@ -270,7 +292,8 @@ public:
             unsigned latency = slot->plugin->latency();
             if (latency != slot->mix.latency()) {
                 stop();
-                return configure(@{@"rate":@(rate), @"revision":@(revision), @"effects":configuration, @"automatic":@(automatic)});
+                return configure(@{@"rate":@(rate), @"revision":@(revision), @"effects":configuration,
+                                   @"automatic":@(automatic), @"globalBypass":@(int(bypassMode.load()))});
             }
         }
         return nil;

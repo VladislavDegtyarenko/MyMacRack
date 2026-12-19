@@ -9,6 +9,7 @@ final class ChainHost {
     private var commands = Pipe()
     private var device: UInt32 = 0
     private var automatic = false
+    private var bypass: GlobalBypassMode?
     private var missing = Set<UUID>()
     var onLoading: ((Bool) -> Void)?
     var onUnavailable: ((Set<UUID>) -> Void)?
@@ -191,11 +192,13 @@ final class ChainHost {
     }
 
     /** Reordering or changing rate invalidates queued audio. Mix edits use the active route. */
-    func update(_ effects: [Effect], rate: Int, device: UInt32, automatic: Bool, retry: Bool = false) {
+    func update(_ effects: [Effect], rate: Int, device: UInt32, automatic: Bool,
+                bypass: GlobalBypassMode? = nil, retry: Bool = false) {
         let reload = retry || device != self.device || automatic != self.automatic || rate != sampleRate
-        guard let memory, rate > 0, process.isRunning, effects != previous || reload else { return }
+        guard let memory, rate > 0, process.isRunning, effects != previous || bypass != self.bypass || reload else { return }
         self.device = device
         self.automatic = automatic
+        self.bypass = bypass
         let previousIDs = Set(previous.map(\.id))
         if !previousIDs.isSubset(of: effects.map(\.id)) {
             capture()
@@ -223,7 +226,8 @@ final class ChainHost {
             }
             return row
         }
-        send(["revision": revision, "rate": rate, "effects": rows, "automatic": automatic])
+        send(["revision": revision, "rate": rate, "effects": rows, "automatic": automatic,
+              "globalBypass": bypass?.rawValue ?? 0])
     }
 
     func open(_ effect: Effect) {

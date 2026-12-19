@@ -49,6 +49,10 @@ Local builds only show these controls when both `SPARKLE_PUBLIC_KEY` and `SPARKL
 
 If a fixed output disconnects, playback stays muted until it returns or you select another output. For devices without hardware volume control, software attenuation works while processing is active. Volume keys on those devices require Accessibility permission. **Lower the hardware level before stopping processing**, since direct playback removes software attenuation.
 
+Use the power button next to **Presets** to bypass the active chain while keeping system audio capture and volume controls active. By default, MyMacRack fades to the dry signal and keeps the total plug-in delay. Once the fade finishes, the loaded plug-ins stop processing audio. Your effect settings, including Dry/Wet and individual bypass, are kept.
+
+In **Settings → Plugin management → Global Bypass**, choose **Bypass without plug-in delay** to remove the plug-in delay while bypassed. With this mode selected, turning Global Bypass on or off can cause a click or a brief jump in playback when the chain has delay.
+
 ## Icon appearance
 
 Right-click the menu bar icon and choose **About MyMacRack** to see the version and build number. Builds from Git also show the commit ID. You can also open **About MyMacRack** in **Settings**.

@@ -3,7 +3,29 @@
 #include <cstdio>
 #include <memory>
 
+/** A route rebuild drops the replies already in flight in either switch direction. */
+static void checkRouteRebuild() {
+    auto link = std::make_unique<mymacrack::Transport>();
+    for (unsigned n = 0; n < 16; ++n) {
+        if (n == 4 || n == 10) {
+            link->route.fetch_add(1);
+        }
+
+        float samples[]{0.25f, -0.5f};
+        const bool PLAYED = link->exchange(samples, 1, 48000, n);
+        const bool EXPECTED = n >= 2 && n != 4 && n != 5 && n != 10 && n != 11;
+        assert(PLAYED == EXPECTED && samples[0] == (EXPECTED ? 0.25f : 0));
+        *link->output.reserve() = *link->input.front();
+        link->output.publish();
+        link->input.pop();
+    }
+
+    assert(link->misses == 4);
+    puts("PASS rebuilding the route loses two blocks in both switch directions");
+}
+
 int main() {
+    checkRouteRebuild();
     auto link = std::make_unique<mymacrack::Transport>();
     float samples[2]{0.25, -0.5};
     for (unsigned n = 0; n < 128; ++n) {
