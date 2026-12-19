@@ -38,7 +38,7 @@ import SwiftUI
         rack.device.isGlobal = true
         render(Editor(rack: rack, id: rack.effects[0].id).myMacRackTheme(rack), to: folder.appendingPathComponent("Editor.png"))
         rack.isAnimating = true
-        render(Preferences(rack: rack, preview: {}).myMacRackTheme(rack), to: folder.appendingPathComponent("Settings.png"))
+        render(Preferences(rack: rack, preview: {}, about: {}).myMacRackTheme(rack), to: folder.appendingPathComponent("Settings.png"))
         rack.isAnimating = false
         rack.scene = .missing
         render(PanelView(rack: rack).myMacRackTheme(rack), to: folder.appendingPathComponent("Missing.png"))

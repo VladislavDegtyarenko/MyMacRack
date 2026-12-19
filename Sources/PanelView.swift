@@ -79,7 +79,9 @@ struct PanelView: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            Image(systemName: "waveform").font(.system(size: 17, weight: .bold)).foregroundStyle(accent)
+            Image(nsImage: AppIcon.image(dark: scheme == .dark))
+                .resizable().frame(width: 28, height: 28)
+                .accessibilityHidden(true)
             Text("MyMacRack").font(.system(size: 16, weight: .bold))
             if rack.session != nil {
                 EngineControl(rack: rack)

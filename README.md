@@ -45,7 +45,9 @@ If a fixed output disconnects, playback stays muted until it returns or you sele
 
 ## Icon appearance
 
-The menu bar icon follows the macOS light or dark appearance independently of the panel theme. On macOS 26, Finder uses the system icon style. Select **Automatic** for icons in System Settings if you want them to follow the system appearance. Older systems use the light Finder icon.
+Right-click the menu bar icon and choose **About MyMacRack** to see the version and build number. Builds from Git also show the commit ID. You can also open **About MyMacRack** in **Settings**.
+
+The menu bar uses a monochrome slider symbol. The panel icon follows the panel theme. On macOS 26, Finder uses the system icon style. Select **Automatic** for icons in System Settings if you want them to follow the system appearance. Older systems use the light Finder icon.
 
 ## How audio and settings work
 

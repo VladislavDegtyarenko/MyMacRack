@@ -1,13 +1,11 @@
 import AppKit
 
-/** Keep the app and status item in sync with macOS even when the panel has its own theme. */
+/** Keep the app icon in sync with macOS even when the panel has its own theme. */
 @MainActor final class AppIcon: NSObject {
-    private weak var button: NSStatusBarButton?
     private static let themeChange = Notification.Name("AppleInterfaceThemeChangedNotification")
 
     /** Observe the system preference independently of NSApp.appearance. */
-    init(button: NSStatusBarButton?) {
-        self.button = button
+    override init() {
         super.init()
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(refresh(_:)), name: Self.themeChange, object: nil,
@@ -16,19 +14,22 @@ import AppKit
         refresh()
     }
 
-    /** Use the bundled icon if an SVG cannot be loaded. */
+    /** Load each vector once for the panel and application. */
+    private static func load(_ name: String) -> NSImage? {
+        Bundle.main.url(forResource: name, withExtension: "svg").flatMap { NSImage(contentsOf: $0) }
+    }
+
+    private static let lightIcon = load("Light")
+    private static let darkIcon = load("Dark")
+
+    /** Use the bundled system icon if a vector is missing. */
+    static func image(dark: Bool) -> NSImage {
+        (dark ? darkIcon : lightIcon) ?? NSApp.applicationIconImage
+    }
+
     @objc private func refresh(_ notification: Notification? = nil) {
         let dark = UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
-        guard let url = Bundle.main.url(forResource: dark ? "Dark" : "Light", withExtension: "svg"),
-              let image = NSImage(contentsOf: url) else {
-            return
-        }
-
-        NSApp.applicationIconImage = image
-        let statusIcon = image.copy() as! NSImage
-        statusIcon.size = NSSize(width: 22, height: 22)
-        statusIcon.accessibilityDescription = "MyMacRack"
-        button?.image = statusIcon
+        NSApp.applicationIconImage = Self.image(dark: dark)
     }
 
     func stop() {

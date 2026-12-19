@@ -6,6 +6,9 @@ APP=build/MyMacRack.app
 HOST="$APP/Contents/Helpers/MyMacRackChain"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers"
 cp Info.plist "$APP/Contents/"
+if [[ -e .git ]] && revision=$(git describe --always --dirty --exclude '*'); then
+    plutil -insert SourceRevision -string "$revision" "$APP/Contents/Info.plist"
+fi
 CXX_FLAGS=(-std=c++20 -mmacosx-version-min=14.2 -Wall -Wextra -O2)
 mkdir -p "$APP/Contents/Resources"
 # Precompiled with Xcode 26 so local builds need only Command Line Tools.

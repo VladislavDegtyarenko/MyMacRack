@@ -89,8 +89,11 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         #endif
         applyTheme(rack.theme)
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "waveform", accessibilityDescription: "MyMacRack")
-        appIcon = AppIcon(button: item.button)
+        let symbol = NSImage(systemSymbolName: "slider.vertical.3", accessibilityDescription: "MyMacRack")
+            ?? NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: "MyMacRack")
+        symbol?.isTemplate = true
+        item.button?.image = symbol
+        appIcon = AppIcon()
         item.button?.action = #selector(togglePanel)
         item.button?.target = self
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -283,9 +286,22 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.terminate(nil)
     }
 
+    /** Identify local builds even when the release version stays the same. */
+    @objc private func showAbout() {
+        NSApp.activate(ignoringOtherApps: true)
+        let info = Bundle.main.infoDictionary
+        var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
+        if let build = info?["CFBundleVersion"] as? String, let revision = info?["SourceRevision"] as? String {
+            options[.version] = "\(build), \(revision)"
+        }
+
+        NSApp.orderFrontStandardAboutPanel(options: options)
+    }
+
     @objc private func togglePanel() {
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
+            menu.addItem(withTitle: "About MyMacRack", action: #selector(showAbout), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
             menu.addItem(withTitle: "Quit MyMacRack", action: #selector(NSApp.terminate(_:)), keyEquivalent: "q")
             item.menu = menu
@@ -345,7 +361,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func showSettings() {
         showWindow("settings", title: "MyMacRack Settings",
-                   content: Preferences(rack: rack, preview: showPanel).myMacRackTheme(rack))
+                   content: Preferences(rack: rack, preview: showPanel, about: showAbout).myMacRackTheme(rack))
     }
 
     private func showEditor(_ effect: Effect) {

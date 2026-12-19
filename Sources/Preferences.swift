@@ -3,6 +3,7 @@ import SwiftUI
 struct Preferences: View {
     @Bindable var rack: Rack
     let preview: () -> Void
+    let about: () -> Void
     @State private var rms = ""
     @State private var hold = ""
 
@@ -43,8 +44,12 @@ struct Preferences: View {
                 Text(rack.session == nil ? "Design preview" : "Enable audio in the panel to route system sound through MyMacRack. Turn it off to restore direct playback.")
                     .foregroundStyle(.secondary).font(.callout)
             }
-            Button("Quit MyMacRack") { NSApplication.shared.terminate(nil) }
-                .keyboardShortcut("q")
+            HStack {
+                Button("About MyMacRack", action: about)
+                Spacer()
+                Button("Quit MyMacRack") { NSApplication.shared.terminate(nil) }
+                    .keyboardShortcut("q")
+            }
         }
         .formStyle(.grouped).frame(width: 420, height: 624)
         .onAppear {
