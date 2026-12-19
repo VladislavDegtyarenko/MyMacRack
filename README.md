@@ -20,7 +20,7 @@ Use one chain everywhere or keep different settings for speakers and headphones.
 
 ## Build and launch
 
-Use an Apple Silicon Mac with macOS 14.2 or later and current Xcode Command Line Tools. The build uses Swift and C++. No audio driver is required.
+Use an Apple Silicon Mac with macOS 14.2 or later and current Xcode Command Line Tools. The first build downloads Sparkle 2.11.0 and verifies its SHA-256 checksum. No audio driver is required.
 
 Quit the previous build before upgrading so it can save the latest plug-in settings. From the repository root, run the following commands.
 
@@ -31,6 +31,12 @@ open build/MyMacRack.app
 ```
 
 Local builds use an ad hoc signature and are not notarized by Apple. The first launch imports your previous session if the new workspace does not exist. The original file stays in place.
+
+## Updates
+
+The current private releases require a manual download. Install the first build with a reachable signed update feed manually. In that build, open **Settings → Updates** to check immediately or enable daily checks. Checks are off by default. You choose when to install. If audio processing is active, confirm the restart. MyMacRack cancels the restart if it cannot save the session.
+
+Local builds only show these controls when both `SPARKLE_PUBLIC_KEY` and `SPARKLE_FEED_URL` are supplied to `./build.sh`. Use a signed feed accessible without GitHub credentials. Never embed a private key or an access token in the app.
 
 ## Set up your first chain
 

@@ -88,15 +88,32 @@ final class WorkspaceStore {
         }
     }
 
+    /** Serialize the write with any pending autosaves and report failure before restarting. */
+    func saveBeforeUpdate(_ value: Workspace) -> Bool {
+        queue.sync {
+            do {
+                try write(value)
+                return true
+            } catch {
+                return false
+            }
+        }
+    }
+
+    /** Only call from the workspace queue. */
+    private func write(_ value: Workspace) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try PropertyListEncoder().encode(value)
+        try data.write(to: url, options: .atomic)
+        last = value
+    }
+
     /** Flush pending disk writes on normal termination. */
     func save(_ value: Workspace, wait: Bool = false, onError: @escaping () -> Void) {
         queue.async {
             guard self.last != value else { return }
             do {
-                try FileManager.default.createDirectory(at: self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
-                let data = try PropertyListEncoder().encode(value)
-                try data.write(to: self.url, options: .atomic)
-                self.last = value
+                try self.write(value)
             } catch {
                 DispatchQueue.main.async { onError() }
             }

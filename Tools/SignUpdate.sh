@@ -5,5 +5,5 @@ set -euo pipefail
 printf '%s' "$SPARKLE_PRIVATE_KEY" | build/sparkle/bin/generate_appcast \
     --ed-key-file - --embed-release-notes \
     --download-url-prefix "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION/" dist
-grep -q 'sparkle:edSignature=' dist/appcast.xml
-grep -q 'sparkle-signatures:' dist/appcast.xml
+swift -module-cache-path build/Modules Tools/VerifyUpdate.swift \
+    build/MyMacRack.app/Contents/Info.plist dist/appcast.xml "dist/MyMacRack-$VERSION-arm64.zip"

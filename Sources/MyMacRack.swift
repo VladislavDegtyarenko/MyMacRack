@@ -74,7 +74,10 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifications.addObserver(self, selector: #selector(didWake(_:)), name: NSWorkspace.didWakeNotification, object: nil)
         rack.attach(AudioSession(transport: chain.memory), saved: saved)
         if store != nil {
-            updates.start(rack: rack)
+            updates.start(rack: rack) { [weak self] in
+                guard let self, self.chain.capture() else { return false }
+                return self.store?.saveBeforeUpdate(Workspace(self.rack)) == true
+            }
             chain.onSnapshot = { [weak self] in self?.save() }
             autosave = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
                 Task { @MainActor in

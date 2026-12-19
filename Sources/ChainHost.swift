@@ -33,6 +33,7 @@ final class ChainHost {
     }
     private var requested = 0
     private var received = 0
+    private var capturedIDs = Set<String>()
     private var snapshotRevision: UInt64 = 0
     var onSnapshot: (() -> Void)?
     var onMissingState: ((String?) -> Void)?
@@ -58,6 +59,7 @@ final class ChainHost {
         }
 
         let captured = Set(encoded.keys)
+        capturedIDs = captured
         received = number
         condition.broadcast()
         condition.unlock()
@@ -72,17 +74,22 @@ final class ChainHost {
     }
 
     /** Periodic saves never wait. Before retiring instances request their latest state in FIFO order. */
-    func capture(wait: Bool = true) {
-        guard process.isRunning, !previous.isEmpty else { return }
+    @discardableResult
+    func capture(wait: Bool = true) -> Bool {
+        guard !previous.isEmpty else { return true }
+        guard process.isRunning else { return false }
         condition.lock()
         defer { condition.unlock() }
-        guard wait || received == requested else { return }
+        guard wait || received == requested else { return false }
         requested += 1
         snapshotRevision = revision
         send(["snapshot": requested])
         if wait {
             let deadline = Date().addingTimeInterval(2)
             while received < requested && condition.wait(until: deadline) {}
+        }
+        return received == requested && previous.allSatisfy {
+            missing.contains($0.id) || capturedIDs.contains($0.id.uuidString)
         }
     }
 

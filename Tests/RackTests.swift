@@ -27,6 +27,9 @@ import Foundation
         store.save(final, wait: true) { preconditionFailure("Cannot flush") }
         let loaded = try WorkspaceStore(url: file).load()
         precondition(loaded == final)
+        precondition(store.saveBeforeUpdate(final))
+        let invalid = WorkspaceStore(url: file.appendingPathComponent("unwritable.plist"))
+        precondition(!invalid.saveBeforeUpdate(final))
         precondition(loaded?.shared.first?.state == Data([1, 2]))
         precondition(loaded?.outputs[rack.output.id]?.effects.last?.state == Data([5]))
         precondition(loaded?.presets["Night"]?.first?.state == Data([1, 2]))

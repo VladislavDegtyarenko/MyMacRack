@@ -12,7 +12,8 @@ for file in Sources/*.swift; do
         sources+=("$file")
     fi
 done
-swiftc -D DAILY_TEST -parse-as-library -module-cache-path build/Modules -target arm64-apple-macosx14.2 \
+swiftc -F build/sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
+    -D DAILY_TEST -parse-as-library -module-cache-path build/Modules -target arm64-apple-macosx14.2 \
     -import-objc-header Sources/Audio/Bridge.h "${sources[@]}" Sources/Audio/*.swift build/Daily.swift \
     build/{Bridge,Transport}.o -lc++ -o "$app/Contents/MacOS/MyMacRack"
 codesign --force --sign - "$app"
