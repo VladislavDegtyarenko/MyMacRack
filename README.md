@@ -43,6 +43,10 @@ Local builds use an ad hoc signature and are not notarized by Apple. The first l
 
 If a fixed output disconnects, playback stays muted until it returns or you select another output. For devices without hardware volume control, software attenuation works while processing is active. Volume keys on those devices require Accessibility permission. **Lower the hardware level before stopping processing**, since direct playback removes software attenuation.
 
+## Icon appearance
+
+The menu bar icon follows the macOS light or dark appearance independently of the panel theme. On macOS 26, Finder uses the system icon style. Select **Automatic** for icons in System Settings if you want them to follow the system appearance. Older systems use the light Finder icon.
+
 ## How audio and settings work
 
 Core Audio taps capture system output. MyMacRack sends audio blocks through shared memory to MyMacRackChain, which processes effects in order. The app measures peak and root mean square (RMS) levels before output volume. Click either meter to reset both channels.
@@ -59,6 +63,15 @@ Start with [GitHub Issues](https://github.com/VladislavDegtyarenko/MyMacRack/iss
 bash Tests/plugins.sh
 bash Tests/parameters.sh
 bash Tests/daily.sh
+```
+
+The vector masters are in `Assets/`. The app bundles the compiled icons in `Resources/` so local builds work without full Xcode. After editing the artwork, run **Check adaptive icon** in GitHub Actions or use Xcode 26 to regenerate both resources from the repository root.
+
+```sh
+mkdir -p build
+swift Tools/RenderIcons.swift
+bash Tools/CompileIcon.sh
+cp build/catalog/{AppIcon.icns,Assets.car} Resources/
 ```
 
 See the [changelog](CHANGELOG.md) for version history and manual release instructions.

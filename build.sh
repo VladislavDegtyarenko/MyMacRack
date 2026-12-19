@@ -8,8 +8,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers"
 cp Info.plist "$APP/Contents/"
 CXX_FLAGS=(-std=c++20 -mmacosx-version-min=14.2 -Wall -Wextra -O2)
 mkdir -p "$APP/Contents/Resources"
-swift -module-cache-path build/Modules Tools/RenderIcons.swift
-iconutil -c icns build/Light.iconset -o "$APP/Contents/Resources/AppIcon.icns"
+# Precompiled with Xcode 26 so local builds need only Command Line Tools.
+cp Resources/{Assets.car,AppIcon.icns} "$APP/Contents/Resources/"
 cp Assets/{Light,Dark}.svg "$APP/Contents/Resources/"
 cp Vendor/clap/LICENSE "$APP/Contents/Resources/CLAP-LICENSE"
 cp Vendor/pluginterfaces/LICENSE.txt "$APP/Contents/Resources/VST3-LICENSE"

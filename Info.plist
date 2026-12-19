@@ -3,7 +3,8 @@
 <plist version="1.0"><dict>
     <key>CFBundleExecutable</key><string>MyMacRack</string>
     <key>CFBundleIdentifier</key><string>local.tonebar</string>
-    <key>CFBundleIconFile</key><string>AppIcon.icns</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundleIconName</key><string>AppIcon</string>
     <key>CFBundleName</key><string>MyMacRack</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.15</string>

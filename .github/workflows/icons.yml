@@ -1,8 +1,5 @@
 name: Check adaptive icon
 on:
-  push:
-    branches: [feature/adaptive-app-icon]
-    paths: ['Assets/**', 'Tools/**', '.github/workflows/icons.yml']
   workflow_dispatch:
 permissions:
   contents: read
