@@ -15,6 +15,11 @@ enum Theme: String, CaseIterable, Codable {
     }
 }
 
+enum GlobalBypassMode: Int, Codable {
+    case dry = 1
+    case undelayed = 2
+}
+
 struct Plugin: Hashable, Codable {
     let name: String
     let format: String
@@ -193,7 +198,8 @@ enum SceneState: String, CaseIterable {
     /** Send the active chain only after macOS confirms the output format. */
     func syncChain(retry: Bool = false) {
         guard let selected = live.selected, !hostFailed else { return }
-        host?.update(effects, rate: Int(selected.rate.rounded()), device: selected.object, automatic: isAutoBypass, retry: retry)
+        host?.update(effects, rate: Int(selected.rate.rounded()), device: selected.object, automatic: isAutoBypass,
+                     bypass: isChainBypassed ? globalBypassMode : nil, retry: retry)
     }
 
     private let volumeKeys = VolumeKeys()
@@ -219,6 +225,12 @@ enum SceneState: String, CaseIterable {
     var theme = Theme.system
     var scene = SceneState.normal
     var isAutoBypass = false {
+        didSet { syncChain() }
+    }
+    var globalBypassMode = GlobalBypassMode.dry {
+        didSet { syncChain() }
+    }
+    var isChainBypassed = false {
         didSet { syncChain() }
     }
     var holdEnabled = true
@@ -252,6 +264,7 @@ enum SceneState: String, CaseIterable {
             live.isOn = saved.enabled
             isPinned = saved.pinned
             isAutoBypass = saved.autoBypass
+            globalBypassMode = saved.globalBypassMode ?? .dry
             holdEnabled = saved.holdEnabled
             holdSeconds = saved.holdSeconds
             rmsMilliseconds = saved.rms

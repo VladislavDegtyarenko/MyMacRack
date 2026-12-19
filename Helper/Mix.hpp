@@ -32,8 +32,7 @@ public:
                     std::swap(sample, history[cursor][c]);
                 }
 
-                float processed = wet[c][i];
-                dry[c][i] = current == 0 ? sample : sample * (1 - current) + processed * current;
+                dry[c][i] = current == 0 ? sample : sample * (1 - current) + wet[c][i] * current;
             }
 
             if (++cursor >= history.size()) {
@@ -43,4 +42,5 @@ public:
     }
 
     unsigned latency() const { return unsigned(history.size()); }
+    bool isDry() const { return current == 0; }
 };

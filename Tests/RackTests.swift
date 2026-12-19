@@ -11,9 +11,15 @@ import Foundation
         rack.device.isGlobal = false
         rack.insert(rack.copied)
         rack.effects[0].state = Data([5])
+        let effects = rack.effects
+        rack.isChainBypassed = true
+        precondition(rack.effects == effects)
+        rack.isChainBypassed = false
+        precondition(rack.effects == effects)
         rack.live.fixed = rack.output
         rack.live.isOn = true
         rack.isPinned = true
+        rack.globalBypassMode = .undelayed
         rack.rmsMilliseconds = 850
         rack.theme = .black
         rack.holdEnabled = false
@@ -27,6 +33,12 @@ import Foundation
         store.save(final, wait: true) { preconditionFailure("Cannot flush") }
         let loaded = try WorkspaceStore(url: file).load()
         precondition(loaded == final)
+        precondition(loaded?.globalBypassMode == .undelayed)
+        var old = final
+        old.globalBypassMode = nil
+        let legacy = try PropertyListEncoder().encode(old)
+        let decoded = try PropertyListDecoder().decode(Workspace.self, from: legacy)
+        precondition(decoded.globalBypassMode == nil && Rack().globalBypassMode == .dry)
         precondition(store.saveBeforeUpdate(final))
         let invalid = WorkspaceStore(url: file.appendingPathComponent("unwritable.plist"))
         precondition(!invalid.saveBeforeUpdate(final))
