@@ -122,7 +122,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             if event.keyCode == 53 && self.panel.isKeyWindow && self.panel.attachedSheet == nil {
-                self.panel.orderOut(nil)
+                self.hidePanel()
                 return nil
             }
 
@@ -310,7 +310,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
             item.button?.performClick(nil)
             item.menu = nil
         } else if panel.isVisible {
-            panel.orderOut(nil)
+            hidePanel()
         } else {
             showPanel()
         }
@@ -323,6 +323,12 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.setFrameTopLeftPoint(panelOrigin)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        rack.isPanelVisible = panel.isVisible
+    }
+
+    private func hidePanel() {
+        panel.orderOut(nil)
+        rack.isPanelVisible = false
     }
 
     func windowDidResize(_ notification: Notification) {
@@ -344,10 +350,18 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    func applicationDidHide(_ notification: Notification) {
+        rack.isPanelVisible = false
+    }
+
+    func applicationDidUnhide(_ notification: Notification) {
+        rack.isPanelVisible = panel.isVisible
+    }
+
     private func dismissIfExternal(_ pid: pid_t?) {
         guard let pid, pid != getpid(), pid != chain.editorPID else { return }
         if !rack.isPinned && panel.attachedSheet == nil {
-            panel.orderOut(nil)
+            hidePanel()
         }
     }
 

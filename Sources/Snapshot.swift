@@ -27,6 +27,7 @@ import SwiftUI
         rack.isPinned = true
         let light = Rack()
         light.theme = .light
+        light.alwaysDarkAnalyzers = false
         light.isAnimating = false
         light.isPinned = true
         let pair = HStack(spacing: 28) {

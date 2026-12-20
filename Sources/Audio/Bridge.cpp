@@ -14,6 +14,66 @@ struct Stereo {
     float samples[2];
 };
 
+/** The renderer keeps the latest window. The control queue owns a published copy until it finishes reading. */
+struct SpectrumCapture {
+    Stereo history[SPECTRUM_FRAMES]{}, snapshot[SPECTRUM_FRAMES]{};
+    std::atomic<uint64_t> request{0};
+    std::atomic<bool> ready{false};
+    uint64_t activeRequest = 0, snapshotRequest = 0;
+    unsigned cursor = 0, filled = 0;
+
+    void clearHistory() {
+        cursor = filled = 0;
+    }
+
+    void write(const float *samples, unsigned frames) {
+        uint64_t current = request.load(std::memory_order_relaxed);
+        unsigned size = uint32_t(current);
+        if (!size) {
+            return;
+        }
+
+        if (activeRequest != current) {
+            activeRequest = current;
+            clearHistory();
+        }
+
+        unsigned count = std::min(frames, size);
+        unsigned first = std::min(count, size - cursor);
+        samples += 2 * (frames - count);
+        memcpy(history + cursor, samples, first * sizeof(Stereo));
+        memcpy(history, samples + first * 2, (count - first) * sizeof(Stereo));
+        cursor = (cursor + count) % size;
+        filled = std::min(filled + count, size);
+
+        if (filled == size && !ready.load(std::memory_order_acquire)) {
+            memcpy(snapshot, history + cursor, (size - cursor) * sizeof(Stereo));
+            memcpy(snapshot + size - cursor, history, cursor * sizeof(Stereo));
+            snapshotRequest = current;
+            ready.store(true, std::memory_order_release);
+        }
+    }
+
+    bool read(float *samples, unsigned frames) {
+        if (!ready.load(std::memory_order_acquire)) {
+            return false;
+        }
+
+        uint64_t current = request.load(std::memory_order_relaxed);
+        bool matches = snapshotRequest == current && frames == uint32_t(current);
+        if (matches && samples) {
+            memcpy(samples, snapshot, frames * sizeof(Stereo));
+            for (unsigned index = 0; index < frames * 2; ++index) {
+                float value = samples[index];
+                samples[index] = std::isfinite(value) ? std::clamp(value, -32.f, 32.f) : 0;
+            }
+        }
+
+        ready.store(false, std::memory_order_release);
+        return matches;
+    }
+};
+
 struct Channel {
     float squares[MAX_WINDOW]{};
     unsigned cursor = 0;
@@ -45,9 +105,11 @@ struct Bridge {
     std::atomic<uint64_t> written{PAUSED}, consumed{0}, rendered{0}, underruns{0}, overruns{0};
     std::atomic<uint64_t> captured{0};
     std::atomic<bool> invalidLayout{false};
-    std::atomic<unsigned> requestedWindow{1};
+    std::atomic<uint64_t> requestedWindow{1};
     std::atomic<bool> resetPending{false};
+    std::atomic<bool> meterEnabled{true};
     Channel channels[2];
+    SpectrumCapture spectrum;
     unsigned window = 0;
     unsigned headroom = 0;
     double ratio = 1;
@@ -121,6 +183,31 @@ void bridgeConfigure(Bridge *bridge, double inputRate, double outputRate, unsign
     bridge->phase = 0;
     bridge->primed = false;
     bridge->clearMeters();
+    bridge->spectrum.clearHistory();
+    bridge->spectrum.ready.store(false, std::memory_order_relaxed);
+}
+
+void bridgeSetMeterEnabled(Bridge *bridge, bool enabled) {
+    bridge->meterEnabled.store(enabled);
+    bridgeResetMeters(bridge);
+}
+
+/** Publish generation and window length together. Reject stale windows even after a quick off/on. */
+void bridgeSetSpectrumFrames(Bridge *bridge, unsigned frames) {
+    auto &request = bridge->spectrum.request;
+    uint64_t current = request.load(std::memory_order_relaxed);
+    if (frames > SPECTRUM_FRAMES) {
+        frames = 0;
+    }
+
+    if (uint32_t(current) != frames) {
+        uint64_t generation = (current >> 32) + 1;
+        request.store((generation << 32) | frames, std::memory_order_relaxed);
+    }
+}
+
+bool bridgeReadSpectrum(Bridge *bridge, float *interleaved, unsigned frames) {
+    return bridge->spectrum.read(interleaved, frames);
 }
 
 void bridgeSetWindow(Bridge *bridge, unsigned frames) {
@@ -133,7 +220,7 @@ void bridgeResetMeters(Bridge *bridge) {
 }
 
 Levels bridgeRead(Bridge *bridge) {
-    Levels levels{};
+    Levels levels = bridgeStats(bridge);
     // Reads and reset requests share one control queue. Wait for the renderer to clear both channels.
     if (!bridge->resetPending.load()) {
         for (int i = 0; i < 2; ++i) {
@@ -142,6 +229,12 @@ Levels bridgeRead(Bridge *bridge) {
         }
     }
 
+    return levels;
+}
+
+/** Check stream health without consuming the peaks accumulated between display frames. */
+Levels bridgeStats(Bridge *bridge) {
+    Levels levels{};
     levels.captured = bridge->captured.load();
     levels.rendered = bridge->rendered.load();
     levels.underruns = bridge->underruns.load();
@@ -237,6 +330,7 @@ OSStatus bridgeRender(void *context, AudioUnitRenderActionFlags *, const AudioTi
         position = end - bridge.headroom - required;
         available = end - position;
         bridge.phase = 0;
+        bridge.spectrum.clearHistory();
         bridge.overruns.fetch_add(1);
     }
 
@@ -257,6 +351,7 @@ OSStatus bridgeRender(void *context, AudioUnitRenderActionFlags *, const AudioTi
         bridge.consumed.store(end);
         bridge.phase = 0;
         bridge.window = 0;
+        bridge.spectrum.clearHistory();
         for (auto &channel : bridge.channels) {
             channel.rms.store(0);
         }
@@ -308,6 +403,8 @@ OSStatus bridgeRender(void *context, AudioUnitRenderActionFlags *, const AudioTi
     }
 
     bool waiting = bridge.link && bridge.audibleRoute != bridge.link->route.load();
+    bool meterEnabled = bridge.meterEnabled.load(std::memory_order_relaxed);
+    bridge.spectrum.write(destination, frames);
     constexpr double RAMP_SECONDS = 0.005;
     const float TARGET = bridge.targetVolume.load();
     const float STEP = 1 / (bridge.rate * RAMP_SECONDS);
@@ -321,15 +418,21 @@ OSStatus bridgeRender(void *context, AudioUnitRenderActionFlags *, const AudioTi
                 sample = 0;
             }
 
-            peaks[c] = std::max(peaks[c], std::abs(sample));
-            bridge.channels[c].measure(sample, window);
+            if (meterEnabled) {
+                peaks[c] = std::max(peaks[c], std::abs(sample));
+                bridge.channels[c].measure(sample, window);
+            }
+
             sample *= bridge.gain * bridge.volume;
         }
     }
 
-    for (int c = 0; c < 2; ++c) {
-        bridge.channels[c].publish(peaks[c]);
+    if (meterEnabled) {
+        for (int c = 0; c < 2; ++c) {
+            bridge.channels[c].publish(peaks[c]);
+        }
     }
+
     bridge.phase = phase - std::floor(phase);
     bridge.consumed.store(position + uint64_t(phase), std::memory_order_release);
     bridge.rendered.fetch_add(frames);

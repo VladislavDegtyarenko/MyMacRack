@@ -11,6 +11,7 @@ extension Color {
     static let signal = Color(red: 0.17, green: 0.83, blue: 0.67)
     static let ink = Color.black
     static let paper = Color(red: 0.955, green: 0.961, blue: 0.971)
+    static let meterBackground = Color(red: 0.06, green: 0.075, blue: 0.09)
 
     /** Keeps small green labels readable in either appearance. */
     static func accent(_ scheme: ColorScheme) -> Color {

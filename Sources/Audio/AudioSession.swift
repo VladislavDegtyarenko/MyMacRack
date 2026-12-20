@@ -44,6 +44,9 @@ final class AudioSession {
     }
     var onState: ((State) -> Void)?
     var onLevels: ((Levels?) -> Void)?
+    private var meterEnabled = true
+    private var analyzerTimer: DispatchSourceTimer?
+    private var onSpectrum: (([Float]) -> Void)?
 
     private var volumePosition: VolumePosition?
     private var volumes = [String: SoftwareVolume]()
@@ -77,6 +80,8 @@ final class AudioSession {
 
         let finished = DispatchSemaphore(value: 0)
         queue.async {
+            self.analyzerTimer?.cancel()
+            self.route.setSpectrumSize(nil)
             self.route.stop()
             finished.signal()
         }
@@ -91,6 +96,7 @@ final class AudioSession {
             self.isSleeping = true
             self.route.suspend()
             self.onLevels?(nil)
+            self.onSpectrum?([])
         }
     }
 
@@ -236,6 +242,38 @@ final class AudioSession {
         queue.async { self.route.rmsMilliseconds = milliseconds }
     }
 
+    func setMeterEnabled(_ enabled: Bool) {
+        queue.async {
+            guard self.meterEnabled != enabled else { return }
+            self.meterEnabled = enabled
+            self.route.setMeterEnabled(enabled)
+            self.onLevels?(nil)
+        }
+    }
+
+    /** Sample both displays together. Device monitoring stays at its own rate. */
+    func setAnalyzers(fps: Int?, size: Int, _ onSample: (([Float]) -> Void)?) {
+        queue.async {
+            self.analyzerTimer?.cancel()
+            self.analyzerTimer = nil
+            self.onSpectrum = onSample
+            self.route.setSpectrumSize(onSample == nil ? nil : size)
+            guard let fps else { return }
+
+            let timer = DispatchSource.makeTimerSource(queue: self.queue)
+            timer.schedule(deadline: .now(), repeating: 1.0 / Double(fps), leeway: .milliseconds(1))
+            timer.setEventHandler { [weak self] in
+                guard let self, !self.isSleeping, self.state.isOn, !self.state.waiting else { return }
+                if self.meterEnabled {
+                    self.onLevels?(self.route.levels())
+                }
+                onSample?(self.route.readSpectrum(at: ProcessInfo.processInfo.systemUptime))
+            }
+            self.analyzerTimer = timer
+            timer.resume()
+        }
+    }
+
     /** Order the reset with meter polling so pre-click peaks cannot reappear. */
     func resetMeters() {
         queue.async {
@@ -358,7 +396,9 @@ final class AudioSession {
             return
         }
 
-        let levels = route.levels()
+        // Keep peak history while the panel is closed.
+        let trackHiddenMeter = meterEnabled && analyzerTimer == nil
+        let levels = trackHiddenMeter ? route.levels() : route.stats()
         let inputStalled = capture.stalled(levels.captured, at: now)
         let outputStalled = playback.stalled(levels.rendered, at: now)
         if levels.invalidLayout || inputStalled || outputStalled {
@@ -392,7 +432,9 @@ final class AudioSession {
         }
 
         lastMisses = levels.misses
-        onLevels?(levels)
+        if trackHiddenMeter {
+            onLevels?(levels)
+        }
     }
 
     /** Check the real tap and the paused bridge during the cold-start diagnostic. */

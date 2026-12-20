@@ -59,6 +59,10 @@ The menu bar uses a monochrome slider symbol. The panel icon follows the panel t
 
 Core Audio taps capture system output. MyMacRack sends audio blocks through shared memory to MyMacRackChain, which processes effects in order. The app measures peak and root mean square (RMS) levels before output volume. Click either meter to reset both channels.
 
+The output spectrum shows the frequencies present in the stereo signal after effects, before output volume. It updates while the panel is open and audio processing is on. In **Settings → Analyzers**, **Refresh rate** sets the speed of both displays (5, 10, 20, 30, 60 or 120 FPS). **FFT size** applies only to the spectrum (1024, 2048, 4096 or 8192 samples). The defaults are 20 FPS and 8192 samples. Larger windows resolve nearby frequencies more precisely. The audio buffer and display refresh rate limit how often the graph can show new data.
+
+Use **Show dB Meter** and **Show Output Spectrum** to control the displays independently. **Show on top** selects which display appears first. It is available only when both displays are visible. Right-click either display for its settings and the shared refresh rate. Use Settings to enter custom RMS and hold times. Hiding either display stops its measurements and frees its space in the panel. Turn off **Settings → Appearance → Always Keep Analyzers Dark** to match the panel theme.
+
 If an effect fails to load, **Mute & Ask** keeps playback silent until you choose an action. **Auto Bypass** skips the failed effect. The app tries one automatic restart if the helper crashes.
 
 MyMacRack saves chains, plug-in state, presets and settings to `~/Library/Application Support/MyMacRack/Workspace-v1.plist`. Quit the app before copying or restoring this file. Keep the same plug-ins installed to reopen their settings.

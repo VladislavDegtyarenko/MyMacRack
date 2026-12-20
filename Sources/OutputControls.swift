@@ -128,7 +128,26 @@ struct OutputControls: View {
                 Text("Enable audio to use software volume.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
-            Meter(rack: rack)
+            if rack.showMeter || rack.showSpectrum {
+                let dark = rack.alwaysDarkAnalyzers || scheme == .dark
+                let divider = Color.primary.opacity(0.12).frame(height: 1).padding(.horizontal, 12)
+                VStack(spacing: 0) {
+                    if rack.showSpectrum && rack.spectrumFirst {
+                        OutputSpectrum(rack: rack)
+                        if rack.showMeter { divider }
+                    }
+                    if rack.showMeter {
+                        Meter(rack: rack)
+                    }
+                    if rack.showSpectrum && !rack.spectrumFirst {
+                        if rack.showMeter { divider }
+                        OutputSpectrum(rack: rack)
+                    }
+                }
+                .environment(\.colorScheme, dark ? .dark : .light)
+                .background(dark ? Color.meterBackground : Color.paper, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke((dark ? Color.white : .black).opacity(0.07), lineWidth: 0.6))
+            }
         }
         .padding(14)
         .background(scheme == .dark ? Color.white.opacity(0.055) : .white, in: RoundedRectangle(cornerRadius: 15))

@@ -57,6 +57,7 @@ int main() {
         assert(render(bridge) == tone);
     }
 
+    bridgeStats(bridge); // Watchdog polling must preserve peaks until the next display frame.
     auto levels = bridgeRead(bridge);
     assert(levels.rendered == 1000 * FRAMES && !levels.underruns && !levels.overruns);
     assert(fabs(20 * log10(levels.peak[0]) + 6.0206) < 0.001);

@@ -23,7 +23,10 @@ struct PanelView: View {
     private var listHeight: CGFloat {
         let needed = rack.effects.isEmpty ? 144 : CGFloat(rack.effects.count) * Layout.rowHeight + Layout.addHeight
         let volumeHeight: CGFloat = rack.live.usesSoftware ? 56 : (rack.live.software == nil ? 0 : 24)
-        return min(needed, max(50, maxHeight - volumeHeight - (hasNotice ? 426 : 326)))
+        let meterHeight: CGFloat = rack.showMeter ? 68 : 0
+        let spectrumHeight = rack.showSpectrum ? OutputSpectrum.HEIGHT : 0
+        let spacing: CGFloat = rack.showMeter && rack.showSpectrum ? 11 : (rack.showMeter || rack.showSpectrum ? 10 : 0)
+        return min(needed, max(50, maxHeight - volumeHeight - meterHeight - spectrumHeight - spacing - (hasNotice ? 348 : 248)))
     }
 
     var body: some View {
