@@ -321,8 +321,8 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let x = min(max(bounds.minX + 8, button.frame.midX - Layout.width / 2), bounds.maxX - Layout.width - 8)
         panelOrigin = NSPoint(x: x, y: bounds.maxY - 5)
         panel.setFrameTopLeftPoint(panelOrigin)
-        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         rack.isPanelVisible = panel.isVisible
     }
 
@@ -378,6 +378,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func showSettings() {
         showWindow("settings", title: "MyMacRack Settings",
                    content: Preferences(rack: rack, updates: updates, preview: showPanel, about: showAbout).myMacRackTheme(rack))
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func showEditor(_ effect: Effect) {
@@ -392,6 +393,11 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func showWindow<Content: View>(_ key: String, title: String, content: Content) {
         if let window = windows[key] {
+            // AppKit moves the window to this Space when it becomes visible again.
+            if window.isVisible && !window.isOnActiveSpace {
+                window.orderOut(nil)
+            }
+
             if window.isMiniaturized {
                 window.deminiaturize(nil)
             }
@@ -403,6 +409,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let window = NSWindow(contentViewController: NSHostingController(rootView: content))
         window.title = title
         window.styleMask = [.titled, .closable, .miniaturizable]
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         window.isReleasedWhenClosed = false
         window.setContentSize(window.contentView?.fittingSize ?? .zero)
         window.center()
@@ -440,7 +447,17 @@ extension MyMacRack {
         print("Panel", panel.isVisible, panel.frame, "status item", item.button!.window!.frame)
         precondition(panel.isVisible && panel.frame.width == Layout.width)
         showSettings()
-        precondition(panel.isVisible && windows["settings"]!.isVisible)
+        let settings = windows["settings"]!
+        precondition(panel.isVisible && settings.isVisible && settings.isOnActiveSpace)
+        precondition(settings.collectionBehavior.contains(.moveToActiveSpace))
+        let settingsOrigin = settings.frame.origin
+        settings.close()
+
+        showSettings()
+        precondition(windows["settings"] === settings && settings.isVisible && settings.isOnActiveSpace)
+        showSettings()
+        precondition(settings.isKeyWindow && settings.frame.origin == settingsOrigin)
+
         windows.removeValue(forKey: "settings")?.close()
         showEditor(rack.effects[0])
         precondition(panel.isVisible)
