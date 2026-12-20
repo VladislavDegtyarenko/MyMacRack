@@ -121,6 +121,12 @@ struct PanelView: View {
             }
             .padding(3).background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 9))
             Spacer()
+            IconButton(symbol: "power", label: rack.isChainBypassed ? "Turn Global Bypass off" : "Turn Global Bypass on",
+                       color: rack.isChainBypassed ? accent : .secondary) {
+                rack.isChainBypassed.toggle()
+            }
+            .accessibilityValue(rack.isChainBypassed ? "Global Bypass on" : "Global Bypass off")
+            .disabled(rack.effects.isEmpty)
             Menu {
                 Button("Save Preset…") { presetName = ""; isSaving = true }
                 Divider()

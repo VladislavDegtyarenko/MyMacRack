@@ -49,6 +49,12 @@ struct Preferences: View {
                     Text("Mute & Ask").tag(false)
                     Text("Auto Bypass").tag(true)
                 }
+                Picker("Global Bypass", selection: $rack.globalBypassMode) {
+                    Text("Dry signal (keeps plug-in delay when bypassed)").tag(GlobalBypassMode.dry)
+                    Text("Bypass without plug-in delay").tag(GlobalBypassMode.undelayed)
+                }
+                Text("With plug-in delay removed, turning Global Bypass on or off can cause a click or a brief jump in playback.")
+                    .foregroundStyle(.secondary).font(.callout)
             }
             Section("Appearance") {
                 Picker("Theme", selection: $rack.theme) {

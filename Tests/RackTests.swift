@@ -11,9 +11,15 @@ import Foundation
         rack.device.isGlobal = false
         rack.insert(rack.copied)
         rack.effects[0].state = Data([5])
+        let effects = rack.effects
+        rack.isChainBypassed = true
+        precondition(rack.effects == effects)
+        rack.isChainBypassed = false
+        precondition(rack.effects == effects)
         rack.live.fixed = rack.output
         rack.live.isOn = true
         rack.isPinned = true
+        rack.globalBypassMode = .undelayed
         rack.rmsMilliseconds = 850
         rack.theme = .black
         rack.holdEnabled = false
@@ -37,7 +43,9 @@ import Foundation
         precondition(loaded?.alwaysDarkAnalyzers == false)
         precondition(loaded?.showSpectrum == false && loaded?.spectrumFPS == 120)
         precondition(loaded?.spectrumSize == 4096 && loaded?.showMeter == false)
+        precondition(loaded?.globalBypassMode == .undelayed)
         var legacy = final
+        legacy.globalBypassMode = nil
         legacy.alwaysDarkAnalyzers = nil
         legacy.showSpectrum = nil
         legacy.spectrumFPS = nil
@@ -48,6 +56,7 @@ import Foundation
         let legacyWorkspace = try PropertyListDecoder().decode(Workspace.self, from: legacyData)
         precondition(legacyWorkspace.spectrumFirst == nil)
         precondition(legacyWorkspace.showSpectrum == nil && legacyWorkspace.alwaysDarkAnalyzers == nil)
+        precondition(legacyWorkspace.globalBypassMode == nil && Rack().globalBypassMode == .dry)
         precondition(store.saveBeforeUpdate(final))
         let invalid = WorkspaceStore(url: file.appendingPathComponent("unwritable.plist"))
         precondition(!invalid.saveBeforeUpdate(final))
@@ -71,8 +80,34 @@ import Foundation
         print("PASS independent snapshots, presets, clipboard, settings and ordered writes")
     }
 
+    /** Keep old catalog entries readable and group same-name variants using their own metadata. */
+    static func checkPluginGrouping() throws {
+        let legacy = Data(#"{"name":"Echo","format":"AU","vendor":"","key":"au-id","path":""}"#.utf8)
+        let au = try JSONDecoder().decode(Plugin.self, from: legacy)
+        let clap = Plugin(name: "Echo", format: "CLAP", vendor: "Example", key: "shared-id",
+                          categories: ["audio-effect", "delay", "stereo"])
+        let vst = Plugin(name: "Echo", format: "VST3", vendor: "Example", path: "/old/Echo.vst3",
+                         key: "shared-id", categories: ["Fx", "Delay"])
+        let moved = Plugin(name: "Echo 2", format: "VST3", vendor: "Example", path: "/new/Echo.vst3",
+                           key: "shared-id", categories: ["Fx", "Reverb"])
+        let plugins = [au, clap, vst]
+        precondition(Set(plugins.map(\.favoriteID)).count == plugins.count)
+        precondition(vst.favoriteID == moved.favoriteID)
+        let flat = PluginGrouping.none.sections(for: plugins)
+        precondition(flat.count == 1 && flat[0].title == nil && flat[0].plugins == plugins)
+        let vendors = PluginGrouping.vendor.sections(for: plugins)
+        precondition(vendors.map(\.title) == ["Example", "Unknown Vendor"])
+        precondition(vendors.map(\.plugins) == [[clap, vst], [au]])
+        let types = PluginGrouping.effectType.sections(for: plugins)
+        precondition(types.map(\.title) == ["Delay", "Uncategorized"])
+        precondition(types.map(\.plugins) == [[clap, vst], [au]])
+        precondition(PluginGrouping.effectType.sections(for: []).isEmpty)
+        print("PASS plug-in grouping, legacy metadata and stable format-specific favorite identities")
+    }
+
     static func main() throws {
         try checkPersistence()
+        try checkPluginGrouping()
         let testRack = Rack()
         precondition(testRack.rmsMilliseconds == 700)
         testRack.levels[0].update(peak: 1, rms: 0.5, now: 1, hold: 2)

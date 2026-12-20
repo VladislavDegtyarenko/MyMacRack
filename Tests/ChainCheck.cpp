@@ -26,14 +26,17 @@ int main(int argc, char **argv) {
     close(commands[0]);
     close(responses[1]);
     FILE *reply = fdopen(responses[0], "r");
-    auto send = [&](std::string json, const char *expected = "\"error\":\"\"") {
-        dprintf(commands[1], "%s\n", json.c_str());
+    auto receive = [&](const char *expected) {
         char answer[2048];
         do {
             assert(fgets(answer, sizeof(answer), reply));
         } while (strncmp(answer, "MYMACRACK ", sizeof("MYMACRACK ") - 1));
         puts(answer);
         assert(strstr(answer, expected));
+    };
+    auto send = [&](std::string json, const char *expected = "\"error\":\"\"") {
+        dprintf(commands[1], "%s\n", json.c_str());
+        receive(expected);
     };
     alarm(25);
     transportUpdate(link, 1);
@@ -50,14 +53,22 @@ int main(int argc, char **argv) {
     }
     puts("PASS separate process identity");
     transportUpdate(link, 2);
-    send(R"({"revision":2,"rate":44100,"effects":[{"plugin":{"format":"AU","key":"61756d664651347046616246","name":"Pro-Q 4"},"id":"a","wet":1},{"plugin":{"format":"CLAP","path":"/Library/Audio/Plug-Ins/CLAP/FabFilter Pro-C 3.clap","key":"com.FabFilter.Pro-C.3","name":"Pro-C 3"},"id":"b","wet":0.72},{"plugin":{"format":"VST3","path":"/Library/Audio/Plug-Ins/VST3/ValhallaSupermassive.vst3","key":"VlNUc01hc3ZhbGhhbGxhcw==","name":"Supermassive"},"id":"c","wet":0.24}]})");
+    const std::string CONFIGURATION = R"("revision":2,"rate":44100,"effects":[{"plugin":{"format":"AU","key":"61756d664651347046616246","name":"Pro-Q 4"},"id":"a","wet":1},{"plugin":{"format":"CLAP","path":"/Library/Audio/Plug-Ins/CLAP/FabFilter Pro-C 3.clap","key":"com.FabFilter.Pro-C.3","name":"Pro-C 3"},"id":"b","wet":0.72},{"plugin":{"format":"VST3","path":"/Library/Audio/Plug-Ins/VST3/ValhallaSupermassive.vst3","key":"VlNUc01hc3ZhbGhhbGxhcw==","name":"Supermassive"},"id":"c","wet":0.24}])";
+    send("{" + CONFIGURATION + "}");
     if (argc > 2) {
         send(R"({"open":"a","name":"Pro-Q 4"})");
         send(R"({"open":"b","name":"Pro-C 3"})");
         send(R"({"open":"c","name":"ValhallaSupermassive"})");
     }
     double energy = 0;
+    const auto ROUTE = link->route.load();
+    const auto MISSES = link->misses.load();
     for (unsigned i = 0; i < 125; ++i) {
+        if (i == 25 || i == 50 || i == 75 || i == 100) {
+            const int MODE = i == 25 ? 1 : i == 75 ? 2 : 0;
+            dprintf(commands[1], "{\"globalBypass\":%d,%s}\n", MODE, CONFIGURATION.c_str());
+        }
+
         for (unsigned frame = 0; frame < 512; ++frame) {
             buffer[frame * 2] = 0.1 * sin((i * 512 + frame) * 0.15);
             buffer[frame * 2 + 1] = -buffer[frame * 2];
@@ -66,9 +77,15 @@ int main(int argc, char **argv) {
         for (float sample : buffer) {
             energy += sample * sample;
         }
-        usleep(11000);
+        usleep(14000);
     }
 
+    for (unsigned i = 0; i < 4; ++i) {
+        receive("\"error\":\"\"");
+    }
+
+    assert(link->route.load() == ROUTE && link->misses.load() == MISSES);
+    puts("PASS global bypass in both modes preserves the route and replies with loaded effects");
     printf("Energy %.3f, missed %llu\n", energy, link->misses.load());
     assert(std::isfinite(energy) && energy > 0);
     transportUpdate(link, 3);
