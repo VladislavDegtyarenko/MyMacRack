@@ -24,6 +24,12 @@ import Foundation
         rack.theme = .black
         rack.holdEnabled = false
         rack.holdSeconds = 4.5
+        rack.showSpectrum = false
+        rack.analyzerFPS = 120
+        rack.alwaysDarkAnalyzers = false
+        rack.spectrumSize = 4096
+        rack.spectrumFirst = true
+        rack.showMeter = false
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
         let store = WorkspaceStore(url: file)
@@ -33,12 +39,24 @@ import Foundation
         store.save(final, wait: true) { preconditionFailure("Cannot flush") }
         let loaded = try WorkspaceStore(url: file).load()
         precondition(loaded == final)
+        precondition(loaded?.spectrumFirst == true)
+        precondition(loaded?.alwaysDarkAnalyzers == false)
+        precondition(loaded?.showSpectrum == false && loaded?.spectrumFPS == 120)
+        precondition(loaded?.spectrumSize == 4096 && loaded?.showMeter == false)
         precondition(loaded?.globalBypassMode == .undelayed)
-        var old = final
-        old.globalBypassMode = nil
-        let legacy = try PropertyListEncoder().encode(old)
-        let decoded = try PropertyListDecoder().decode(Workspace.self, from: legacy)
-        precondition(decoded.globalBypassMode == nil && Rack().globalBypassMode == .dry)
+        var legacy = final
+        legacy.globalBypassMode = nil
+        legacy.alwaysDarkAnalyzers = nil
+        legacy.showSpectrum = nil
+        legacy.spectrumFPS = nil
+        legacy.spectrumSize = nil
+        legacy.spectrumFirst = nil
+        legacy.showMeter = nil
+        let legacyData = try PropertyListEncoder().encode(legacy)
+        let legacyWorkspace = try PropertyListDecoder().decode(Workspace.self, from: legacyData)
+        precondition(legacyWorkspace.spectrumFirst == nil)
+        precondition(legacyWorkspace.showSpectrum == nil && legacyWorkspace.alwaysDarkAnalyzers == nil)
+        precondition(legacyWorkspace.globalBypassMode == nil && Rack().globalBypassMode == .dry)
         precondition(store.saveBeforeUpdate(final))
         let invalid = WorkspaceStore(url: file.appendingPathComponent("unwritable.plist"))
         precondition(!invalid.saveBeforeUpdate(final))

@@ -1,3 +1,4 @@
+import AudioToolbox
 import Foundation
 
 @main enum AudioTests {
@@ -88,5 +89,100 @@ import Foundation
         meter.update(peak: 0.25, rms: 0.2, now: 3, hold: 0)
         precondition(clipped > 0 && meter.maximum == clipped && meter.held == meter.peak)
         print("PASS immediate attack, timed release, two-second hold and independent peak maximum")
+        checkSpectrum()
+    }
+
+    /** Read a bin-centered stereo tone through the same callbacks used by Core Audio. */
+    private static func checkSpectrum() {
+        let bridge = bridgeCreate()!
+        defer { bridgeDestroy(bridge) }
+        let context = UnsafeMutableRawPointer(bridge)
+        let analyzer = SpectrumAnalyzer()!
+        let rate = 48_000.0
+        let frames = 512
+        let frequency = rate * 10 / Double(frames)
+        var input = (0..<frames).flatMap { frame -> [Float] in
+            let sample = Float(0.5 * sin(2 * .pi * frequency * Double(frame) / rate))
+            return [sample, -sample]
+        }
+        var output = [Float](repeating: 0, count: frames * 2)
+        bridgeConfigure(bridge, rate, rate, UInt32(frames))
+        bridgeVolume(bridge, 0.25)
+        bridgeSetSpectrumFrames(bridge, UInt32(SPECTRUM_FRAMES))
+
+        func capture() {
+            input.withUnsafeMutableBytes { bytes in
+                var list = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
+                    mNumberChannels: 2, mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress
+                ))
+                bridgeCapture(0, nil, &list, nil, nil, nil, context)
+            }
+        }
+
+        func render() {
+            capture()
+            output.withUnsafeMutableBytes { bytes in
+                var list = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(
+                    mNumberChannels: 2, mDataByteSize: UInt32(bytes.count), mData: bytes.baseAddress
+                ))
+                bridgeRender(context, nil, nil, 0, UInt32(frames), &list)
+            }
+        }
+
+        for _ in 0..<3 { capture() }
+        for _ in 0..<(Int(SPECTRUM_FRAMES) / frames) { render() }
+        let bands = analyzer.read(from: bridge, rate: rate, now: 0)
+        let peak = bands.indices.max { bands[$0] < bands[$1] }!
+        let position = (Double(peak) + 0.5) / Double(SpectrumAnalyzer.BAND_COUNT)
+        let measured = SpectrumAnalyzer.MIN_HZ * pow(SpectrumAnalyzer.MAX_HZ / SpectrumAnalyzer.MIN_HZ, position)
+        precondition(abs(measured / frequency - 1) < 0.05 && abs(bands[peak] + 6.0206) < 0.15)
+        precondition(abs(output.max()! - 0.125) < 0.0001)
+
+        render()
+        bridgeSetSpectrumFrames(bridge, 0)
+        analyzer.reset()
+        render()
+        precondition(analyzer.read(from: bridge, rate: rate, now: 1).isEmpty)
+        bridgeSetSpectrumFrames(bridge, UInt32(SPECTRUM_FRAMES))
+        render()
+        precondition(analyzer.read(from: bridge, rate: rate, now: 1.05).isEmpty)
+        precondition(abs(output.max()! - 0.125) < 0.0001 && abs(bridgeRead(bridge).peak.0 - 0.5) < 0.0001)
+
+        bridgeConfigure(bridge, rate, rate, UInt32(frames))
+        for index in 0..<frames { input[index * 2 + 1] = 0 }
+        for _ in 0..<3 { capture() }
+        for _ in 0..<(Int(SPECTRUM_FRAMES) / frames) { render() }
+        let mono = analyzer.read(from: bridge, rate: rate, now: 2)
+        precondition(abs(mono.max()! + 9.0309) < 0.15)
+        input = [Float](repeating: 0, count: frames * 2)
+        for block in 1...22 {
+            render()
+            _ = analyzer.read(from: bridge, rate: rate, now: 2 + Double(block * frames) / rate)
+        }
+
+        let fading = analyzer.read(from: bridge, rate: rate, now: 2.25)
+        precondition(!fading.isEmpty && fading.max()! < mono.max()!)
+        render()
+        precondition(analyzer.read(from: bridge, rate: rate, now: 4).isEmpty)
+        bridgeSetMeterEnabled(bridge, false)
+        for size in SpectrumAnalyzer.FFT_SIZES {
+            let analyzer = SpectrumAnalyzer(frameCount: size)!
+            bridgeSetSpectrumFrames(bridge, UInt32(size))
+            bridgeConfigure(bridge, rate, rate, UInt32(frames))
+            for index in 0..<frames {
+                input[index * 2] = Float(0.5 * sin(2 * .pi * frequency * Double(index) / rate))
+            }
+            for _ in 0..<3 { capture() }
+            for _ in 0..<(size / frames) { render() }
+            let result = analyzer.read(from: bridge, rate: rate, now: 5)
+            precondition(abs(result.max()! + 9.0309) < 0.15)
+            precondition(bridgeRead(bridge).peak.0 == 0 && abs(output.max()! - 0.125) < 0.0001)
+        }
+
+        bridgeSetMeterEnabled(bridge, true)
+        render()
+        precondition(abs(bridgeRead(bridge).peak.0 - 0.5) < 0.0001)
+        print("PASS all FFT sizes with meter disabled and re-enabled")
+        print("PASS pre-volume spectrum retains opposite-phase stereo, rejects stale samples and preserves output and peak")
     }
 }

@@ -15,6 +15,12 @@ struct Workspace: Codable, Equatable {
     var holdEnabled: Bool
     var holdSeconds: Double
     var rms: Double
+    var alwaysDarkAnalyzers: Bool?
+    var spectrumFirst: Bool?
+    var showMeter: Bool?
+    var spectrumSize: Int?
+    var showSpectrum: Bool?
+    var spectrumFPS: Int?
     var editorPositions: [UUID: CGPoint]?
 
     init(_ rack: Rack) {
@@ -44,6 +50,12 @@ struct Workspace: Codable, Equatable {
         holdEnabled = rack.holdEnabled
         holdSeconds = rack.holdSeconds
         rms = rack.rmsMilliseconds
+        alwaysDarkAnalyzers = rack.alwaysDarkAnalyzers
+        spectrumFirst = rack.spectrumFirst
+        showMeter = rack.showMeter
+        spectrumSize = rack.spectrumSize
+        showSpectrum = rack.showSpectrum
+        spectrumFPS = rack.analyzerFPS
     }
 }
 

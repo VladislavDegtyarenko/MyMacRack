@@ -6,6 +6,7 @@ final class Route {
     private let tap = SystemTap()
     private let output = Playback()
     private let bridge = bridgeCreate()!
+    private var spectrum: SpectrumAnalyzer?
     private var activeID: AudioObjectID?
     private(set) var inputRate = 0.0
     private var outputRate = 0.0
@@ -36,6 +37,7 @@ final class Route {
         guard activeID != nil else { return }
         output.stop()
         bridgeSuspend(bridge)
+        spectrum?.reset()
         activeID = nil
     }
 
@@ -112,14 +114,34 @@ final class Route {
     }
 
     /** Consume peaks and counters without copying audio to the control thread. */
+    func stats() -> Levels {
+        bridgeStats(bridge)
+    }
+
     func levels() -> Levels {
         bridgeRead(bridge)
+    }
+
+    func setMeterEnabled(_ enabled: Bool) {
+        bridgeSetMeterEnabled(bridge, enabled)
+    }
+
+    func setSpectrumSize(_ size: Int?) {
+        guard spectrum?.frameCount != size else { return }
+        spectrum = size.flatMap { SpectrumAnalyzer(frameCount: $0) }
+        bridgeSetSpectrumFrames(bridge, UInt32(spectrum?.frameCount ?? 0))
+    }
+
+    func readSpectrum(at now: TimeInterval) -> [Float] {
+        guard activeID != nil, let spectrum else { return [] }
+        return spectrum.read(from: bridge, rate: outputRate, now: now)
     }
 
     /** Stop the renderer before releasing macOS's direct playback path. */
     func stop() {
         output.stop()
         bridgeSuspend(bridge)
+        spectrum?.reset()
         activeID = nil
         tap.stop()
         capturing = false

@@ -6,6 +6,7 @@ extern "C" {
 #endif
 
 typedef struct Bridge Bridge;
+enum { SPECTRUM_FRAMES = 8192 };
 typedef struct {
     float peak[2], rms[2];
     uint64_t captured, rendered, underruns, overruns, misses;
@@ -28,7 +29,11 @@ void bridgeSuspend(Bridge *);
 void bridgeConfigure(Bridge *, double inputRate, double outputRate, uint32_t blockSize);
 void bridgeSetWindow(Bridge *, uint32_t frames);
 void bridgeResetMeters(Bridge *);
+Levels bridgeStats(Bridge *);
 Levels bridgeRead(Bridge *);
+void bridgeSetMeterEnabled(Bridge *, bool);
+void bridgeSetSpectrumFrames(Bridge *, uint32_t frames);
+bool bridgeReadSpectrum(Bridge *, float *interleaved, uint32_t frames);
 OSStatus bridgeCapture(AudioObjectID, const AudioTimeStamp *, const AudioBufferList *, const AudioTimeStamp *,
                        AudioBufferList *, const AudioTimeStamp *, void *);
 OSStatus bridgeRender(void *, AudioUnitRenderActionFlags *, const AudioTimeStamp *, UInt32, UInt32, AudioBufferList *);

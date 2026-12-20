@@ -136,6 +136,7 @@ enum SceneState: String, CaseIterable {
     var session: AudioSession?
     var live = AudioSession.State()
     var levels = [MeterReading(), MeterReading()]
+    var spectrum = [Float]()
     var hostFailed = false
     var hostLoading = false
     var unavailable = Set<UUID>()
@@ -235,6 +236,9 @@ enum SceneState: String, CaseIterable {
     var output = Output.speakers
     var followsSystem = true
     var isPinned = false
+    var isPanelVisible = false {
+        didSet { if oldValue != isPanelVisible { syncAnalyzers() } }
+    }
     var theme = Theme.system
     var scene = SceneState.normal
     var isAutoBypass = false {
@@ -250,6 +254,29 @@ enum SceneState: String, CaseIterable {
     var holdSeconds = 2.0
     var rmsMilliseconds = MeterReading.DEFAULT_RMS_MS {
         didSet { session?.setWindow(rmsMilliseconds) }
+    }
+    var alwaysDarkAnalyzers = true
+    var spectrumFirst = false
+    var showMeter = true {
+        didSet {
+            if oldValue != showMeter {
+                session?.setMeterEnabled(showMeter)
+                syncAnalyzers()
+            }
+        }
+    }
+    var spectrumSize = SpectrumAnalyzer.DEFAULT_SIZE {
+        didSet {
+            if oldValue != spectrumSize { syncAnalyzers() }
+        }
+    }
+    var analyzerFPS = SpectrumAnalyzer.DEFAULT_FPS {
+        didSet {
+            if oldValue != analyzerFPS { syncAnalyzers() }
+        }
+    }
+    var showSpectrum = true {
+        didSet { if oldValue != showSpectrum { syncAnalyzers() } }
     }
     var isAnimating = true
     var copied = [Effect]()
@@ -281,6 +308,16 @@ enum SceneState: String, CaseIterable {
             holdEnabled = saved.holdEnabled
             holdSeconds = saved.holdSeconds
             rmsMilliseconds = saved.rms
+            alwaysDarkAnalyzers = saved.alwaysDarkAnalyzers ?? true
+            spectrumFirst = saved.spectrumFirst ?? false
+            showMeter = saved.showMeter ?? true
+            showSpectrum = saved.showSpectrum ?? true
+            if let size = saved.spectrumSize, SpectrumAnalyzer.FFT_SIZES.contains(size) {
+                spectrumSize = size
+            }
+            if let fps = saved.spectrumFPS, SpectrumAnalyzer.FRAME_RATES.contains(fps) {
+                analyzerFPS = fps
+            }
             theme = saved.theme
         }
         isAnimating = false
@@ -293,8 +330,31 @@ enum SceneState: String, CaseIterable {
         session.onLevels = { [weak self] levels in
             DispatchQueue.main.async { self?.measure(levels) }
         }
+        session.setMeterEnabled(showMeter)
         session.setWindow(rmsMilliseconds)
+        syncAnalyzers()
         session.monitor(saved: saved)
+    }
+
+    private var spectrumRequest = 0
+
+    /** Invalidate queued readings when the graph or panel goes away. */
+    private func syncAnalyzers() {
+        spectrumRequest += 1
+        let request = spectrumRequest
+        spectrum = []
+        let active = isPanelVisible && live.isOn && !live.waiting
+        guard active && showSpectrum else {
+            session?.setAnalyzers(fps: active && showMeter ? analyzerFPS : nil, size: spectrumSize, nil)
+            return
+        }
+
+        session?.setAnalyzers(fps: analyzerFPS, size: spectrumSize) { [weak self] bands in
+            DispatchQueue.main.async {
+                guard let self, self.spectrumRequest == request, self.spectrum != bands else { return }
+                self.spectrum = bands
+            }
+        }
     }
 
     private var pendingVolumeRevision: Int?
@@ -318,7 +378,13 @@ enum SceneState: String, CaseIterable {
             levels = [MeterReading(), MeterReading()]
         }
 
+        let spectrumRouteChanged = live.isOn != state.isOn || live.waiting != state.waiting
+            || live.selected?.object != state.selected?.object || live.selected?.rate != state.selected?.rate
         live = state
+        if spectrumRouteChanged {
+            syncAnalyzers()
+        }
+
         syncVolumeKeys()
         followsSystem = state.fixed == nil
         output = state.selected?.output ?? state.fixed ?? .unavailable
@@ -359,8 +425,10 @@ enum SceneState: String, CaseIterable {
 
         let now = ProcessInfo.processInfo.systemUptime
         let hold = holdEnabled ? holdSeconds : 0
-        levels[0].update(peak: values.peak.0, rms: values.rms.0, now: now, hold: hold)
-        levels[1].update(peak: values.peak.1, rms: values.rms.1, now: now, hold: hold)
+        var readings = levels
+        readings[0].update(peak: values.peak.0, rms: values.rms.0, now: now, hold: hold)
+        readings[1].update(peak: values.peak.1, rms: values.rms.1, now: now, hold: hold)
+        levels = readings
     }
 
     var effects: [Effect] {

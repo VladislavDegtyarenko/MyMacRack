@@ -10,11 +10,35 @@ struct Preferences: View {
 
     var body: some View {
         Form {
-            Section("Metering") {
+            Section("Analyzers") {
+                Picker("Refresh rate", selection: $rack.analyzerFPS) {
+                    ForEach(SpectrumAnalyzer.FRAME_RATES, id: \.self) { fps in
+                        Text("\(fps) FPS").tag(fps)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(!rack.showSpectrum && !rack.showMeter)
+                Picker("Show on top", selection: $rack.spectrumFirst) {
+                    Text("dB Meter").tag(false)
+                    Text("Output Spectrum").tag(true)
+                }
+                .pickerStyle(.menu)
+                .disabled(!rack.showSpectrum || !rack.showMeter)
+                Toggle("Show Output Spectrum", isOn: $rack.showSpectrum)
+                Picker("FFT size", selection: $rack.spectrumSize) {
+                    ForEach(SpectrumAnalyzer.FFT_SIZES, id: \.self) { size in
+                        Text(String(size)).tag(size)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(!rack.showSpectrum)
+                Toggle("Show dB Meter", isOn: $rack.showMeter)
                 numberField("RMS window", text: $rms, unit: "ms", value: $rack.rmsMilliseconds)
+                    .disabled(!rack.showMeter)
                 Toggle("Peak Hold", isOn: $rack.holdEnabled)
+                    .disabled(!rack.showMeter)
                 numberField("Hold time", text: $hold, unit: "sec", value: $rack.holdSeconds)
-                    .disabled(!rack.holdEnabled)
+                    .disabled(!rack.showMeter || !rack.holdEnabled)
                 if !valid(rms, unit: "ms") || !valid(hold, unit: "sec") {
                     Text("Enter a positive number. RMS supports up to 5,000 ms.")
                         .font(.caption).foregroundStyle(.orange)
@@ -39,6 +63,9 @@ struct Preferences: View {
                     }
                 }
                 .pickerStyle(.menu)
+                Toggle("Always Keep Analyzers Dark", isOn: $rack.alwaysDarkAnalyzers)
+            }
+            Section("Panel") {
                 if rack.session == nil {
                     Toggle("Animate demo meters", isOn: $rack.isAnimating)
                     Picker("Preview state", selection: $rack.scene) {
@@ -69,10 +96,6 @@ struct Preferences: View {
             }
         }
         .formStyle(.grouped).frame(width: 420, height: 624)
-        .onAppear {
-            rms = rack.rmsMilliseconds.formatted(.number.grouping(.never))
-            hold = rack.holdSeconds.formatted(.number.grouping(.never))
-        }
     }
 
     /** Accept either decimal separator without treating a comma as grouping. */
@@ -91,8 +114,13 @@ struct Preferences: View {
             TextField(title, text: text)
                 .labelsHidden().textFieldStyle(.roundedBorder)
                 .multilineTextAlignment(.trailing).frame(width: 86)
+                .onChange(of: value.wrappedValue, initial: true) {
+                    if number(text.wrappedValue) != value.wrappedValue {
+                        text.wrappedValue = value.wrappedValue.formatted(.number.grouping(.never))
+                    }
+                }
                 .onChange(of: text.wrappedValue) {
-                    if valid(text.wrappedValue, unit: unit), let parsed = number(text.wrappedValue) {
+                    if valid(text.wrappedValue, unit: unit), let parsed = number(text.wrappedValue), parsed != value.wrappedValue {
                         value.wrappedValue = parsed
                     }
                 }
