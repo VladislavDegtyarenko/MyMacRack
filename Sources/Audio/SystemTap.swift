@@ -25,12 +25,13 @@ final class SystemTap {
         return id
     }
 
-    /** The original stays audible until the private device starts reading. */
+    /** Keep the source muted while the tap's reader is paused. */
     func prepare(bridge: OpaquePointer) throws {
+        guard callback == nil else { return }
         let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [try processID()])
         description.name = "MyMacRack System Audio"
         description.isPrivate = true
-        description.muteBehavior = .mutedWhenTapped
+        description.muteBehavior = .muted
         try AudioFailure.check(AudioHardwareCreateProcessTap(description, &tap), "Cannot access system audio")
         guard tap != 0, let uid = Devices.string(tap, kAudioTapPropertyUID),
               let format = Devices.read(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription()),
@@ -58,6 +59,11 @@ final class SystemTap {
     func start() throws {
         guard let callback else { throw AudioFailure(message: "Cannot start capture.") }
         try AudioFailure.check(AudioDeviceStart(aggregate, callback), "Cannot start system audio capture")
+    }
+
+    func pause() throws {
+        guard let callback else { return }
+        try AudioFailure.check(AudioDeviceStop(aggregate, callback), "Cannot pause system audio capture")
     }
 
     func stop() {

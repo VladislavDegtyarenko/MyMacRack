@@ -37,6 +37,9 @@ final class AudioSession {
     private let lateWarning = "The effect chain is too slow. Increase the buffer or remove an effect."
     private var capture = StreamMonitor()
     private var playback = StreamMonitor()
+    private var lastInputActivity: UInt64 = 0
+    private var inputActiveAt = 0.0
+    private let bluetoothIdleSeconds: TimeInterval = 2
     private var restoreDeadline: TimeInterval?
     private var listeners = [AudioObjectPropertyAddress]()
     private lazy var listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
@@ -224,8 +227,7 @@ final class AudioSession {
                     guard let updated = Devices.list().first(where: { $0.output.id == uid }),
                           Devices.current == updated.object else { throw AudioFailure(message: "Output changed.") }
                     try self.route.connect(updated, gain: self.softwareVolume(updated)?.gain ?? 1)
-                    self.capture = StreamMonitor()
-                    self.playback = StreamMonitor()
+                    self.resetStreamMonitors()
                 }
 
                 self.state.issue = nil
@@ -263,7 +265,7 @@ final class AudioSession {
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
             timer.schedule(deadline: .now(), repeating: 1.0 / Double(fps), leeway: .milliseconds(1))
             timer.setEventHandler { [weak self] in
-                guard let self, !self.isSleeping, self.state.isOn, !self.state.waiting else { return }
+                guard let self, !self.isSleeping, self.state.isOn, !self.state.waiting, !self.route.isParked else { return }
                 if self.meterEnabled {
                     self.onLevels?(self.route.levels())
                 }
@@ -344,10 +346,10 @@ final class AudioSession {
                 state.selected = device
                 state.software = softwareVolume(device)
                 state.waiting = false
-                if state.isOn, try route.connect(device, gain: state.software?.gain ?? 1) {
+                if state.isOn, !route.isParked(on: device) || Devices.hasOtherOutput(on: device),
+                   try route.connect(device, gain: state.software?.gain ?? 1) {
                     // Start the watchdog after the system permission dialog has closed.
-                    capture = StreamMonitor()
-                    playback = StreamMonitor()
+                    resetStreamMonitors()
                 }
             }
         } catch {
@@ -385,10 +387,18 @@ final class AudioSession {
         onState?(state)
     }
 
+    private func resetStreamMonitors() {
+        capture = StreamMonitor()
+        playback = StreamMonitor()
+        lastInputActivity = route.stats().inputActivity
+        inputActiveAt = ProcessInfo.processInfo.systemUptime
+    }
+
     private func tick() {
         guard !isSleeping else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        if now >= nextRefresh {
+        let resumeBluetooth = route.isParked && state.selected.map(Devices.hasOtherOutput(on:)) == true
+        if now >= nextRefresh || resumeBluetooth {
             refresh()
         }
 
@@ -415,6 +425,22 @@ final class AudioSession {
 
             publish()
             return
+        }
+
+        if let device = state.selected, device.isBluetooth {
+            if levels.inputActivity != lastInputActivity {
+                lastInputActivity = levels.inputActivity
+                inputActiveAt = now
+            } else if now - inputActiveAt >= bluetoothIdleSeconds, !Devices.hasOtherOutput(on: device) {
+                do {
+                    try route.park()
+                    onLevels?(nil)
+                    onSpectrum?([])
+                    return
+                } catch {
+                    inputActiveAt = now
+                }
+            }
         }
 
         if levels.misses > lastMisses {

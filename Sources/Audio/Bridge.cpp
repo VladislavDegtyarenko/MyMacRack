@@ -8,6 +8,7 @@ namespace {
 constexpr unsigned CAPACITY = 65536;
 constexpr uint64_t PAUSED = uint64_t{1} << 63;
 constexpr unsigned MAX_WINDOW = 960000;
+constexpr float ACTIVE_INPUT_PEAK = 0.001f; // -60 dBFS before effects or volume.
 static_assert(std::atomic<uint64_t>::is_always_lock_free && std::atomic<float>::is_always_lock_free);
 
 struct Stereo {
@@ -104,6 +105,7 @@ struct Bridge {
     Stereo audio[CAPACITY]{};
     std::atomic<uint64_t> written{PAUSED}, consumed{0}, rendered{0}, underruns{0}, overruns{0};
     std::atomic<uint64_t> captured{0};
+    std::atomic<uint64_t> inputActivity{0};
     std::atomic<bool> invalidLayout{false};
     std::atomic<uint64_t> requestedWindow{1};
     std::atomic<bool> resetPending{false};
@@ -236,6 +238,7 @@ Levels bridgeRead(Bridge *bridge) {
 Levels bridgeStats(Bridge *bridge) {
     Levels levels{};
     levels.captured = bridge->captured.load();
+    levels.inputActivity = bridge->inputActivity.load(std::memory_order_relaxed);
     levels.rendered = bridge->rendered.load();
     levels.underruns = bridge->underruns.load();
     levels.overruns = bridge->overruns.load();
@@ -271,11 +274,18 @@ OSStatus bridgeCapture(AudioObjectID, const AudioTimeStamp *, const AudioBufferL
         return noErr;
     }
 
+    bool active = false;
     for (unsigned i = 0; i < count; ++i) {
-        bridge.audio[(position + i) % CAPACITY] = {{l ? l[stride * i] : 0, r ? r[stride * i + stride - 1] : 0}};
+        float leftSample = l ? l[stride * i] : 0;
+        float rightSample = r ? r[stride * i + stride - 1] : 0;
+        bridge.audio[(position + i) % CAPACITY] = {{leftSample, rightSample}};
+        active = active || std::abs(leftSample) >= ACTIVE_INPUT_PEAK || std::abs(rightSample) >= ACTIVE_INPUT_PEAK;
     }
     if (bridge.written.compare_exchange_strong(position, position + count, std::memory_order_release)) {
         bridge.captured.fetch_add(count);
+        if (active) {
+            bridge.inputActivity.fetch_add(1, std::memory_order_relaxed);
+        }
     }
     return noErr;
 }

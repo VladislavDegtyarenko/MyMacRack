@@ -190,4 +190,19 @@ int main() {
     assert(fade.back() == 0.5f);
     puts("PASS stale output rejected, fade begins on first fresh block and reaches unity at 5 ms");
     bridgeDestroy(bridge);
+
+    bridge = bridgeCreate();
+    bridgeConfigure(bridge, RATE, RATE, FRAMES);
+    Block quiet{};
+    quiet.fill(0.0009f);
+    capture(bridge, quiet);
+    assert(!bridgeStats(bridge).inputActivity);
+    Block activity{};
+    activity[1] = -0.001f;
+    capture(bridge, activity);
+    assert(bridgeStats(bridge).inputActivity == 1);
+    capture(bridge, silence);
+    assert(bridgeStats(bridge).inputActivity == 1);
+    puts("PASS pre-effect stereo input activity threshold");
+    bridgeDestroy(bridge);
 }
