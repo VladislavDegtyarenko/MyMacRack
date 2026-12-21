@@ -35,6 +35,7 @@ struct AudioDevice: Equatable {
     let isMuted: Bool?
     var rates = [Int]()
     var buffers = [Int]()
+    var isBluetooth = false
 }
 
 enum Devices {
@@ -107,6 +108,15 @@ enum Devices {
         read(system, kAudioHardwarePropertyDefaultOutputDevice, UInt32(0)) ?? 0
     }
 
+    /** Detect a Mac audio client without starting an audio stream. */
+    static func hasOtherOutput(on device: AudioDevice) -> Bool {
+        objects(system, kAudioHardwarePropertyProcessObjectList).contains { process in
+            read(process, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1
+                && read(process, kAudioProcessPropertyPID, pid_t(0)) != getpid()
+                && objects(process, kAudioProcessPropertyDevices, scope: outputScope).contains(device.object)
+        }
+    }
+
     /** Excludes input-only hardware and the private tap device. */
     static func list() -> [AudioDevice] {
         objects(system, kAudioHardwarePropertyDevices).compactMap { id in
@@ -129,7 +139,9 @@ enum Devices {
                                rate: rate, buffer: buffer, volume: writableVolume(id),
                                isMuted: read(id, mute, UInt32(0), scope: outputScope).map { $0 != 0 },
                                rates: choices(id, rate: true, current: Int(rate)),
-                               buffers: choices(id, rate: false, current: Int(buffer)))
+                               buffers: choices(id, rate: false, current: Int(buffer)),
+                               isBluetooth: transport == kAudioDeviceTransportTypeBluetooth
+                                         || transport == kAudioDeviceTransportTypeBluetoothLE)
         }
     }
 }

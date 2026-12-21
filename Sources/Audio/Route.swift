@@ -15,6 +15,11 @@ final class Route {
     }
     private var blockSize: UInt32 = 0
     private(set) var capturing = false
+    private(set) var isParked = false
+
+    func isParked(on device: AudioDevice) -> Bool {
+        isParked && activeID == device.object
+    }
 
     func setGain(_ gain: Float) {
         bridgeVolume(bridge, gain)
@@ -39,6 +44,18 @@ final class Route {
         bridgeSuspend(bridge)
         spectrum?.reset()
         activeID = nil
+        isParked = false
+    }
+
+    /** Release playback and capture I/O while the tap keeps direct playback muted. */
+    func park() throws {
+        guard activeID != nil, !isParked else { return }
+        try tap.pause()
+        output.stop()
+        bridgeSuspend(bridge)
+        spectrum?.reset()
+        capturing = false
+        isParked = true
     }
 
     /** Suppress direct playback even when the saved device is absent at launch. */
@@ -59,7 +76,8 @@ final class Route {
 
     /** Starts playback in silence before allowing macOS to suppress the direct signal. */
     @discardableResult func connect(_ device: AudioDevice, gain: Float = 1) throws -> Bool {
-        if activeID == device.object, outputRate == device.rate, blockSize == device.buffer, tap.rate == inputRate {
+        if !isParked, activeID == device.object, outputRate == device.rate,
+           blockSize == device.buffer, tap.rate == inputRate {
             setGain(gain)
             return false
         }
@@ -143,6 +161,7 @@ final class Route {
         bridgeSuspend(bridge)
         spectrum?.reset()
         activeID = nil
+        isParked = false
         tap.stop()
         capturing = false
     }

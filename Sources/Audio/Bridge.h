@@ -10,6 +10,7 @@ enum { SPECTRUM_FRAMES = 8192 };
 typedef struct {
     float peak[2], rms[2];
     uint64_t captured, rendered, underruns, overruns, misses;
+    uint64_t inputActivity;
     bool invalidLayout;
 } Levels;
 
