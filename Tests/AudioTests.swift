@@ -16,6 +16,14 @@ import Foundation
         precondition(waking.resolve([speakers, reconnected], current: 3, now: 7) == .use(reconnected))
         print("PASS wake waits for the fixed UID even when speakers become the default")
 
+        for device in [speakers, phones, reconnected] {
+            precondition(!Route.shouldPlay(activeID: nil, device: device, hasClient: false))
+            precondition(Route.shouldPlay(activeID: nil, device: device, hasClient: true))
+            precondition(Route.shouldPlay(activeID: device.object, device: device, hasClient: false))
+        }
+        precondition(!Route.shouldPlay(activeID: speakers.object, device: phones, hasClient: false))
+        print("PASS idle wake and device changes wait for another Mac audio client")
+
         var fixed = Selection(fixed: .headphones)
         precondition(fixed.resolve([speakers, phones], current: 2, now: 0) == .use(phones))
         precondition(fixed.resolve([speakers, phones], current: 1, now: 1) == .wait)

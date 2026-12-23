@@ -109,11 +109,13 @@ enum Devices {
     }
 
     /** Detect a Mac audio client without starting an audio stream. */
-    static func hasOtherOutput(on device: AudioDevice) -> Bool {
+    static func hasOtherOutput(on device: AudioObjectID, or alternate: AudioObjectID? = nil) -> Bool {
         objects(system, kAudioHardwarePropertyProcessObjectList).contains { process in
-            read(process, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1
-                && read(process, kAudioProcessPropertyPID, pid_t(0)) != getpid()
-                && objects(process, kAudioProcessPropertyDevices, scope: outputScope).contains(device.object)
+            guard read(process, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1,
+                  let pid = read(process, kAudioProcessPropertyPID, pid_t(0)), pid != getpid() else { return false }
+            return objects(process, kAudioProcessPropertyDevices, scope: outputScope).contains {
+                $0 == device || $0 == alternate
+            }
         }
     }
 

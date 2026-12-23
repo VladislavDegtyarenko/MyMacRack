@@ -39,7 +39,7 @@ final class AudioSession {
     private var playback = StreamMonitor()
     private var lastInputActivity: UInt64 = 0
     private var inputActiveAt = 0.0
-    private let bluetoothIdleSeconds: TimeInterval = 2
+    private let idleSeconds: TimeInterval = 2
     private var restoreDeadline: TimeInterval?
     private var listeners = [AudioObjectPropertyAddress]()
     private lazy var listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
@@ -97,7 +97,14 @@ final class AudioSession {
         queue.async {
             guard !self.isSleeping else { return }
             self.isSleeping = true
-            self.route.suspend()
+            if self.route.capturing {
+                do {
+                    try self.route.park()
+                } catch {
+                    self.route.suspend()
+                }
+            }
+
             self.onLevels?(nil)
             self.onSpectrum?([])
         }
@@ -295,7 +302,8 @@ final class AudioSession {
         let now = ProcessInfo.processInfo.systemUptime
         nextRefresh = now + 0.5
         state.devices = Devices.list()
-        let action = selection.resolve(state.devices, current: Devices.current, now: now)
+        let currentID = Devices.current
+        let action = selection.resolve(state.devices, current: currentID, now: now)
         state.fixed = selection.fixed
         state.waiting = true
         let previousOutput = state.selected
@@ -307,6 +315,19 @@ final class AudioSession {
                 try route.waitForOutput(muteDirect: state.isOn && state.fixed != nil)
                 restoreDeadline = nil
             case .restore(let device):
+                // Changing the default alone can pull idle headphones away from a phone.
+                if device.isBluetooth, restoreDeadline == nil,
+                   !Devices.hasOtherOutput(on: device.object, or: currentID) {
+                    if state.isOn {
+                        try route.park()
+                    }
+
+                    // The device is available even though macOS still routes to another output.
+                    state.selected = device
+                    state.waiting = false
+                    break
+                }
+
                 try route.waitForOutput(muteDirect: state.isOn)
                 if let restoreDeadline {
                     if now > restoreDeadline {
@@ -346,8 +367,7 @@ final class AudioSession {
                 state.selected = device
                 state.software = softwareVolume(device)
                 state.waiting = false
-                if state.isOn, !route.isParked(on: device) || Devices.hasOtherOutput(on: device),
-                   try route.connect(device, gain: state.software?.gain ?? 1) {
+                if state.isOn, try route.connect(device, gain: state.software?.gain ?? 1) {
                     // Start the watchdog after the system permission dialog has closed.
                     resetStreamMonitors()
                 }
@@ -397,8 +417,8 @@ final class AudioSession {
     private func tick() {
         guard !isSleeping else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        let resumeBluetooth = route.isParked && state.selected.map(Devices.hasOtherOutput(on:)) == true
-        if now >= nextRefresh || resumeBluetooth {
+        let resumePlayback = route.isParked && Devices.hasOtherOutput(on: Devices.current, or: state.selected?.object)
+        if now >= nextRefresh || resumePlayback {
             refresh()
         }
 
@@ -427,11 +447,11 @@ final class AudioSession {
             return
         }
 
-        if let device = state.selected, device.isBluetooth {
+        if let device = state.selected {
             if levels.inputActivity != lastInputActivity {
                 lastInputActivity = levels.inputActivity
                 inputActiveAt = now
-            } else if now - inputActiveAt >= bluetoothIdleSeconds, !Devices.hasOtherOutput(on: device) {
+            } else if now - inputActiveAt >= idleSeconds, !Devices.hasOtherOutput(on: device.object) {
                 do {
                     try route.park()
                     onLevels?(nil)

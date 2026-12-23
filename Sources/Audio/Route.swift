@@ -17,8 +17,10 @@ final class Route {
     private(set) var capturing = false
     private(set) var isParked = false
 
-    func isParked(on device: AudioDevice) -> Bool {
-        isParked && activeID == device.object
+    /** An existing stream can drain effect tails. Only another app can start a new one. */
+    static func shouldPlay(activeID: AudioObjectID?, device: AudioDevice,
+                           hasClient: @autoclosure () -> Bool) -> Bool {
+        activeID == device.object || hasClient()
     }
 
     func setGain(_ gain: Float) {
@@ -39,22 +41,25 @@ final class Route {
 
     /** Stop only playback while waiting for the same device to reconnect. */
     func suspend() {
+        isParked = false
         guard activeID != nil else { return }
         output.stop()
         bridgeSuspend(bridge)
         spectrum?.reset()
         activeID = nil
-        isParked = false
     }
 
     /** Release playback and capture I/O while the tap keeps direct playback muted. */
     func park() throws {
-        guard activeID != nil, !isParked else { return }
-        try tap.pause()
-        output.stop()
-        bridgeSuspend(bridge)
-        spectrum?.reset()
-        capturing = false
+        guard !isParked else { return }
+        if capturing {
+            try tap.pause()
+            capturing = false
+        } else {
+            try tap.prepare(bridge: bridge)
+        }
+
+        suspend()
         isParked = true
     }
 
@@ -74,9 +79,14 @@ final class Route {
         }
     }
 
-    /** Starts playback in silence before allowing macOS to suppress the direct signal. */
+    /** Keep the direct signal muted while waiting for an application to open this output. */
     @discardableResult func connect(_ device: AudioDevice, gain: Float = 1) throws -> Bool {
-        if !isParked, activeID == device.object, outputRate == device.rate,
+        if !Self.shouldPlay(activeID: activeID, device: device, hasClient: Devices.hasOtherOutput(on: device.object)) {
+            try park()
+            return false
+        }
+
+        if activeID == device.object, outputRate == device.rate,
            blockSize == device.buffer, tap.rate == inputRate {
             setGain(gain)
             return false
