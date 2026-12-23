@@ -3,7 +3,8 @@ import Foundation
 
 /** All changes to the route run on one control queue, outside both audio callbacks. */
 final class Route {
-    private let tap = SystemTap()
+    private var tap = SystemTap()
+    private var renewCapture = false
     private let output = Playback()
     private let bridge = bridgeCreate()!
     private var spectrum: SpectrumAnalyzer?
@@ -47,6 +48,35 @@ final class Route {
         bridgeSuspend(bridge)
         spectrum?.reset()
         activeID = nil
+    }
+
+    /** Even a parked tap can retain the capture clock from before sleep. */
+    func sleep() {
+        renewCapture = true
+        guard capturing else { return }
+        do {
+            try park()
+        } catch {
+            suspend()
+        }
+    }
+
+    /** Keep direct audio muted until the replacement owns the mute. */
+    func prepareCapture(_ prepare: (SystemTap) throws -> Void) throws {
+        if renewCapture {
+            let replacement = SystemTap()
+            try prepare(replacement)
+            if capturing {
+                try tap.pause()
+                capturing = false
+            }
+
+            tap.stop()
+            tap = replacement
+            renewCapture = false
+        } else if !capturing {
+            try prepare(tap)
+        }
     }
 
     /** Release playback and capture I/O while the tap keeps direct playback muted. */
@@ -95,9 +125,7 @@ final class Route {
         suspend()
         do {
             try output.prepare(device, bridge: bridge)
-            if !capturing {
-                try tap.prepare(bridge: bridge)
-            }
+            try prepareCapture { try $0.prepare(bridge: bridge) }
 
             guard let rate = tap.rate, rate.isFinite, rate > 0, device.rate.isFinite, device.rate > 0,
                   (0.125...8.0).contains(rate / device.rate), max(tap.buffer, device.buffer) <= 8192 else {
@@ -173,6 +201,7 @@ final class Route {
         activeID = nil
         isParked = false
         tap.stop()
+        renewCapture = false
         capturing = false
     }
 

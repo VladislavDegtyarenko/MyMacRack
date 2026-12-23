@@ -2,7 +2,7 @@ import AudioToolbox
 import Foundation
 
 @main enum AudioTests {
-    static func main() {
+    static func main() throws {
         let speakers = AudioDevice(output: .speakers, object: 1, rate: 44_100, buffer: 256, volume: 0.5, isMuted: false)
         let phones = AudioDevice(output: .headphones, object: 2, rate: 48_000, buffer: 512, volume: 0.2, isMuted: false)
         let reconnected = AudioDevice(output: .headphones, object: 3, rate: 48_000, buffer: 512, volume: 0.2, isMuted: false)
@@ -23,6 +23,18 @@ import Foundation
         }
         precondition(!Route.shouldPlay(activeID: speakers.object, device: phones, hasClient: false))
         print("PASS idle wake and device changes wait for another Mac audio client")
+
+        let route = Route()
+        var original: SystemTap?
+        try route.prepareCapture { original = $0 }
+        try route.prepareCapture { precondition($0 === original) }
+        route.sleep()
+        route.sleep()
+        var renewed: SystemTap?
+        try route.prepareCapture { renewed = $0 }
+        precondition(renewed != nil && renewed !== original)
+        try route.prepareCapture { precondition($0 === renewed) }
+        print("PASS capture is replaced once after sleep and reused between ordinary pauses")
 
         var fixed = Selection(fixed: .headphones)
         precondition(fixed.resolve([speakers, phones], current: 2, now: 0) == .use(phones))

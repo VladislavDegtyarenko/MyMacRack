@@ -49,7 +49,7 @@ Local builds only show these controls when both `SPARKLE_PUBLIC_KEY` and `SPARKL
 
 If a fixed output disconnects, playback stays muted until it returns or you select another output. For devices without hardware volume control, software attenuation works while processing is active. Volume keys on those devices require Accessibility permission. **Lower the hardware level before stopping processing**, since direct playback removes software attenuation.
 
-At startup, after wake and when the output changes, MyMacRack waits for another Mac app to open the output before it starts playback. This also applies to the built-in speakers, so waking the Mac alone should leave AirPods with your phone. If you fixed the output to Bluetooth headphones, automatic restoration waits for Mac audio activity. You can still select the headphones manually at any time.
+At startup, after wake and when the output changes, MyMacRack waits for another Mac app to open the output before it starts playback. On the first playback after sleep, MyMacRack creates a new system audio capture. The wait also applies to the built-in speakers, so waking the Mac alone should leave AirPods with your phone. If you fixed the output to Bluetooth headphones, automatic restoration waits for Mac audio activity. You can still select the headphones manually at any time.
 
 After two seconds of input below −60 dBFS, MyMacRack pauses playback and capture once other apps release the output. Noise from effects does not keep the output open.
 

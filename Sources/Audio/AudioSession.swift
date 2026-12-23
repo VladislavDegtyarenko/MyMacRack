@@ -97,12 +97,8 @@ final class AudioSession {
         queue.async {
             guard !self.isSleeping else { return }
             self.isSleeping = true
-            if self.route.capturing {
-                do {
-                    try self.route.park()
-                } catch {
-                    self.route.suspend()
-                }
+            if self.state.isOn {
+                self.route.sleep()
             }
 
             self.onLevels?(nil)
