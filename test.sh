@@ -13,7 +13,7 @@ done
 clang++ -std=c++20 -O2 -c "$AUDIO/Transport.cpp" -o build/TestTransport.o
 for name in RackTests AudioTests; do
     swiftc -module-cache-path build/Modules -import-objc-header "$AUDIO/Bridge.h" \
-        Sources/Rack.swift Sources/Workspace.swift Sources/RowDrag.swift Sources/ChainHost.swift Sources/PluginCatalog.swift build/TestTransport.o "$AUDIO"/*.swift build/TestBridge.o -lc++ \
+        Sources/Rack.swift Sources/AnalyzerHeight.swift Sources/Workspace.swift Sources/RowDrag.swift Sources/ChainHost.swift Sources/PluginCatalog.swift build/TestTransport.o "$AUDIO"/*.swift build/TestBridge.o -lc++ \
         "Tests/$name.swift" -o "build/$name"
     "build/$name"
 done

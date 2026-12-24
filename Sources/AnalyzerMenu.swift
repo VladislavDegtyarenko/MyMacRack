@@ -11,12 +11,15 @@ struct AnalyzerMenu: View {
     var body: some View {
         switch display {
         case .meter:
+            AnalyzerHeightPicker(sizes: .meter, height: $rack.meterHeight)
             durationMenu("RMS window", selection: $rack.rmsMilliseconds, values: [100, 300, 500, 700, 1000, 2000, 5000], unit: "ms")
             Toggle("Peak Hold", isOn: $rack.holdEnabled)
             durationMenu("Hold time", selection: $rack.holdSeconds, values: [0.5, 1, 2, 3, 5, 10], unit: "sec")
                 .disabled(!rack.holdEnabled)
             Button("Reset Peak and RMS") { rack.resetMeters() }
         case .spectrum:
+            AnalyzerHeightPicker(sizes: .spectrum, height: $rack.spectrumHeight)
+            Toggle("Spectrum Trail", isOn: $rack.spectrumTrail)
             Picker("FFT size", selection: $rack.spectrumSize) {
                 ForEach(SpectrumAnalyzer.FFT_SIZES, id: \.self) { size in
                     Text(String(size)).tag(size)

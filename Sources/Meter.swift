@@ -1,18 +1,24 @@
 import SwiftUI
 
 struct Meter: View {
-    let rack: Rack
+    static let topInset: CGFloat = 6
+
+    @Bindable var rack: Rack
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     private let ticks = [-60, -48, -36, -24, -18, -12, -6, 0]
 
     var body: some View {
-        VStack(spacing: 4) {
+        let compact = rack.meterHeight < 44
+        let gap: CGFloat = compact ? 0 : 2
+        let compactRowHeight = CGFloat(rack.meterHeight - 12) / 2
+        VStack(spacing: gap) {
             TimelineView(.animation(minimumInterval: 1 / Double(rack.analyzerFPS), paused: !rack.isAnimating || reduceMotion)) { context in
                 let time = rack.isAnimating && !reduceMotion ? context.date.timeIntervalSinceReferenceDate : 0
-                VStack(spacing: 4) {
+                VStack(spacing: gap) {
                     ForEach(0..<2, id: \.self) { channel in
                         channelMeter(channel, time: time)
+                            .frame(height: compact ? compactRowHeight : nil)
                     }
                 }
             }
@@ -30,10 +36,14 @@ struct Meter: View {
             .foregroundStyle(.primary.opacity(0.65))
             .frame(height: 12)
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .frame(height: CGFloat(rack.meterHeight))
         .contentShape(Rectangle())
         .onTapGesture { rack.resetMeters() }
         .accessibilityAction(named: "Reset peak and RMS") { rack.resetMeters() }
+        .overlay(alignment: .bottom) {
+            AnalyzerResizeHandle(sizes: .meter, height: $rack.meterHeight)
+        }
         .contextMenu { AnalyzerMenu(rack: rack, display: .meter) }
         .help("RMS / Peak / Peak Hold · Before volume\nClick to reset peak and RMS\nRight-click for settings")
     }
@@ -59,30 +69,34 @@ struct Meter: View {
         return HStack(spacing: 8) {
             Text(label).foregroundStyle(.primary.opacity(0.82)).frame(width: 8)
             Canvas { context, size in
-                let step = size.width / 80
-                let style = StrokeStyle(lineWidth: size.height - 2, dash: [step - 0.8, 0.8])
+                let segments = 68.0
+                let step = size.width / segments
+                let style = StrokeStyle(lineWidth: size.height - 2, dash: [step - 1, 1])
+                let normal = scheme == .dark ? Color(red: 0.286, green: 0.894, blue: 0.73) : .accent(scheme)
+                let high = scheme == .dark ? Color(red: 0.765, green: 0.933, blue: 0.537) : .orange
                 let colors = Gradient(stops: [
-                    .init(color: Color.accent(scheme), location: fraction(-12)),
-                    .init(color: .orange, location: fraction(-12)),
+                    .init(color: normal, location: fraction(-9)),
+                    .init(color: high, location: fraction(-9)),
+                    .init(color: high, location: fraction(-3)),
                     .init(color: .orange, location: fraction(-3)),
-                    .init(color: .red, location: fraction(-3))
+                    .init(color: .red, location: 1)
                 ])
                 let shading = GraphicsContext.Shading.linearGradient(colors, startPoint: .zero, endPoint: CGPoint(x: size.width, y: 0))
-                let rmsEnd = isQuiet ? 0 : ceil(max(0, min(1, fraction(rms))) * 80)
-                let peakEnd = isQuiet ? 0 : min(80, max(rmsEnd, floor(fraction(peak) * 80) + 1))
+                let rmsEnd = isQuiet ? 0 : ceil(max(0, min(1, fraction(rms))) * segments)
+                let peakEnd = isQuiet ? 0 : min(segments, max(rmsEnd, floor(fraction(peak) * segments) + 1))
 
                 // Align each dashed stroke to the same segment boundaries.
-                func draw(_ start: Double, _ end: Double, opacity: Double) {
+                func draw(_ start: Double, _ end: Double, with color: GraphicsContext.Shading, opacity: Double) {
                     guard start < end else { return }
                     var line = Path()
                     line.move(to: CGPoint(x: start * step, y: size.height / 2))
                     line.addLine(to: CGPoint(x: end * step, y: size.height / 2))
                     context.opacity = opacity
-                    context.stroke(line, with: shading, style: style)
+                    context.stroke(line, with: color, style: style)
                 }
-                draw(peakEnd, 80, opacity: 0.14)
-                draw(rmsEnd, peakEnd, opacity: 0.56)
-                draw(0, rmsEnd, opacity: 1)
+                draw(peakEnd, segments, with: .color(.primary), opacity: 0.18)
+                draw(rmsEnd, peakEnd, with: shading, opacity: 0.72)
+                draw(0, rmsEnd, with: shading, opacity: 1)
                 context.opacity = 1
 
                 if rack.holdEnabled && (live ? rack.levels[channel].held >= -60 : !isQuiet) {
@@ -93,12 +107,12 @@ struct Meter: View {
                     context.fill(Path(CGRect(x: x, y: 0, width: 1.5, height: size.height)), with: .color(.primary))
                 }
             }
-            .frame(height: 10)
+            .frame(height: max(6, 8 + CGFloat(rack.meterHeight - AnalyzerHeight.meter.normal) / 2))
             Text(isQuiet || maximum < -99 ? "−∞" : String(format: "%.1f", maximum))
                 .foregroundStyle(maximum > 0 ? .red : .primary)
                 .frame(width: 36, alignment: .trailing)
         }
-        .font(.system(size: 11, weight: .medium, design: .monospaced))
+        .font(.custom("Menlo", size: 11))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label == "L" ? "Left channel" : "Right channel")
         .accessibilityValue(isQuiet ? "Silent" : String(format: "Maximum peak %.1f, RMS %.1f dBFS", maximum, rms))

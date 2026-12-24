@@ -5,63 +5,61 @@ struct EffectRow: View {
     let effect: Effect
     let open: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isMissing: Bool { rack.unavailableID == effect.id || rack.unavailable.contains(effect.id) }
     private var active: Bool { !effect.isBypassed && !isMissing }
+    private var processing: Bool { active && !rack.isChainBypassed }
+    private var bypassAction: String { effect.isBypassed ? "Enable" : "Bypass" }
     private var mix: Binding<Double> {
         Binding(get: { effect.wet }, set: { v in rack.update(effect.id) { $0.wet = v } })
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button(action: open) {
-                EffectArtwork(plugin: effect.plugin.artwork).equatable().frame(width: 40, height: 40)
-                    .saturation(active ? 1 : 0).opacity(active ? 1 : 0.54)
-            }
-            .buttonStyle(.plain).accessibilityLabel("Open \(effect.plugin.rawValue)")
-            .disabled(isMissing)
-            VStack(spacing: 4) {
-                HStack(spacing: 5) {
-                    Button(action: open) {
-                        Text(effect.plugin.rawValue)
-                            .font(.system(size: 13, weight: .semibold))
-                            .lineLimit(1).minimumScaleFactor(0.9)
-                            .foregroundStyle(active ? .primary : .secondary)
-                    }
-                    .buttonStyle(.plain).disabled(isMissing).help("Open editor")
+        HStack(spacing: 4) {
+            Button {
+                if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                    toggleBypass()
+                } else {
+                    open()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    EffectIcon(plugin: effect.plugin).equatable().frame(width: 38, height: 38)
+                        .brightness(scheme == .light ? -0.13 : 0)
+                        .saturation(processing ? 1 : 0).opacity(processing ? 1 : 0.54)
+                        .padding(.trailing, 4)
+                    Text(effect.plugin.rawValue)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.9)
+                        .foregroundStyle(processing ? .primary : .secondary)
                     Text(isMissing ? "Error" : effect.plugin.format)
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(isMissing ? Color.orange : .secondary)
-                        .padding(.horizontal, 4).padding(.vertical, 2)
-                        .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 4))
+                        .fixedSize()
                     Spacer(minLength: 0)
-                    IconButton(symbol: "power", label: active ? "Bypass \(effect.plugin.rawValue)" : "Enable \(effect.plugin.rawValue)",
-                               color: active ? .accent(scheme) : .secondary) {
-                        rack.update(effect.id) { $0.isBypassed.toggle() }
-                    }
-                    .disabled(isMissing)
-                    IconButton(symbol: "xmark", label: "Remove \(effect.plugin.rawValue)") {
-                        if isMissing {
-                            rack.scene = .normal
-                        }
-
-                        rack.effects.removeAll { $0.id == effect.id }
-                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open \(effect.plugin.rawValue) \(effect.plugin.format)")
+            .help("Open editor. Shift-click to \(bypassAction.lowercased()).")
+            .disabled(isMissing)
+            MixKnob(value: mix, label: "\(effect.plugin.rawValue) Dry/Wet",
+                    tint: processing ? .accent(scheme) : .secondary)
+                .disabled(isMissing).opacity(processing ? 1 : 0.65)
+            IconButton(symbol: "power", label: "\(bypassAction) \(effect.plugin.rawValue) (Shift-click plug-in)",
+                       color: active ? .accent(scheme) : .secondary, action: toggleBypass)
+                .disabled(isMissing)
+            IconButton(symbol: "xmark", label: "Remove \(effect.plugin.rawValue)") {
+                if isMissing {
+                    rack.scene = .normal
                 }
 
-                HStack(spacing: 8) {
-                    Text("Dry/Wet").foregroundStyle(.secondary)
-                    LevelSlider(value: mix, label: "\(effect.plugin.rawValue) Dry/Wet",
-                                tint: active ? Color.accent(scheme) : .secondary)
-                    Text(effect.wet.formatted(.percent.precision(.fractionLength(0))))
-                        .monospacedDigit().frame(width: 36, alignment: .trailing)
-                }
-                .font(.system(size: 11, weight: .medium))
-                .disabled(isMissing).opacity(active ? 1 : 0.6)
-                .padding(.trailing, 5)
+                rack.effects.removeAll { $0.id == effect.id }
             }
         }
-        .padding(.trailing, 10)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: processing)
         .frame(height: Layout.rowHeight)
         .contextMenu {
             if rack.unavailable.contains(effect.id) {
@@ -74,5 +72,9 @@ struct EffectRow: View {
             Button("Move Up") { rack.move(effect.id, by: -1) }
             Button("Move Down") { rack.move(effect.id, by: 1) }
         }
+    }
+
+    private func toggleBypass() {
+        rack.update(effect.id) { $0.isBypassed.toggle() }
     }
 }

@@ -20,25 +20,36 @@ struct PanelView: View {
     }
 
     private var hasNotice: Bool { audioNotice || ![.normal, .clipping].contains(rack.scene) }
+    private var availableHeight: CGFloat {
+        let volumeHeight: CGFloat = rack.live.usesSoftware ? 56 : (rack.live.software == nil ? 0 : 24)
+        let meterHeight = rack.showMeter ? CGFloat(rack.meterHeight) + (rack.showSpectrum ? 0 : Meter.topInset) : 0
+        let spacing: CGFloat = rack.showMeter || rack.showSpectrum ? 8 + AnalyzerResizeHandle.bottomInset : 0
+        return maxHeight - volumeHeight - meterHeight - spacing - (hasNotice ? 318 : 218)
+    }
+
+    /** Preserve room for Add Effect on short screens without changing the saved height. */
+    private var spectrumLimit: Int {
+        let minimumList: CGFloat = rack.effects.isEmpty ? 96 : 50
+        return AnalyzerHeight.spectrum.clamped(Int(availableHeight - minimumList))
+    }
+
     private var listHeight: CGFloat {
         let needed = rack.effects.isEmpty ? 144 : CGFloat(rack.effects.count) * Layout.rowHeight + Layout.addHeight
-        let volumeHeight: CGFloat = rack.live.usesSoftware ? 56 : (rack.live.software == nil ? 0 : 24)
-        let meterHeight: CGFloat = rack.showMeter ? 68 : 0
-        let spectrumHeight = rack.showSpectrum ? OutputSpectrum.HEIGHT : 0
-        let spacing: CGFloat = rack.showMeter && rack.showSpectrum ? 11 : (rack.showMeter || rack.showSpectrum ? 10 : 0)
-        return min(needed, max(50, maxHeight - volumeHeight - meterHeight - spectrumHeight - spacing - (hasNotice ? 348 : 248)))
+        let spectrumHeight = rack.showSpectrum ? CGFloat(min(rack.spectrumHeight, spectrumLimit)) : 0
+        return min(needed, max(50, availableHeight - spectrumHeight))
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            header.padding(.bottom, 12)
+            header.padding(.bottom, 16)
             if audioNotice {
                 AudioNotice(rack: rack).padding(.bottom, 10)
             } else if hasNotice {
                 Notice(rack: rack, settings: settings).padding(.bottom, 10)
             }
-            OutputControls(rack: rack)
-            chainToolbar.padding(.top, 16).padding(.bottom, 10)
+            OutputControls(rack: rack, spectrumLimit: spectrumLimit)
+                .zIndex(1)
+            chainToolbar.padding(.top, 12).padding(.bottom, 6)
                 .alert("Replace \(rack.device.isGlobal ? "Global" : rack.output.rawValue) chain?", isPresented: $isLoadingPreset) {
                     Button("Cancel", role: .cancel) {}
                     Button("Replace", role: .destructive) {
@@ -53,7 +64,8 @@ struct PanelView: View {
                 }
             effectList
         }
-        .padding(14).frame(width: Layout.width)
+        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
+        .frame(width: Layout.width)
         .background(scheme == .dark ? Color.ink : Color.paper)
         .clipShape(RoundedRectangle(cornerRadius: Layout.radius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Layout.radius, style: .continuous).strokeBorder(.primary.opacity(0.14)))
@@ -94,7 +106,7 @@ struct PanelView: View {
             IconButton(symbol: rack.isPinned ? "pin.fill" : "pin", label: rack.isPinned ? "Unpin panel" : "Pin panel",
                        color: rack.isPinned ? accent : .secondary) { rack.isPinned.toggle() }
             IconButton(symbol: "gearshape", label: "Settings", action: settings)
-        }.padding(.horizontal, 3)
+        }
     }
 
     private var chainToolbar: some View {
@@ -122,7 +134,8 @@ struct PanelView: View {
             .padding(3).background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 9))
             Spacer()
             IconButton(symbol: "power", label: rack.isChainBypassed ? "Turn Global Bypass off" : "Turn Global Bypass on",
-                       color: rack.isChainBypassed ? accent : .secondary) {
+                       color: rack.isChainBypassed || rack.effects.isEmpty ? .secondary : accent,
+                       keepsColorOnHover: true) {
                 rack.isChainBypassed.toggle()
             }
             .accessibilityValue(rack.isChainBypassed ? "Global Bypass on" : "Global Bypass off")
@@ -144,22 +157,31 @@ struct PanelView: View {
                 }.font(.system(size: 12, weight: .medium))
             }.compactMenu().disabled(rack.session != nil && rack.output.id.isEmpty)
             Divider().frame(height: 15).padding(.horizontal, 3)
-            IconButton(symbol: didCopy ? "checkmark" : "doc.on.doc", label: "Copy Chain",
-                       color: didCopy ? accent : .secondary) {
-                rack.copied = rack.captureChain()
-                didCopy = true
-                Task {
-                    try? await Task.sleep(for: .seconds(1))
-                    didCopy = false
-                }
-            }.disabled(rack.effects.isEmpty)
-            IconButton(symbol: "doc.on.clipboard", label: "Paste Chain") {
-                if rack.effects.isEmpty {
-                    rack.insert(rack.copied)
-                } else {
-                    isPasting = true
-                }
-            }.disabled(rack.copied.isEmpty).opacity(rack.copied.isEmpty ? 0.42 : 1)
+            Menu {
+                Button("Copy Chain", systemImage: "doc.on.doc") {
+                    rack.copied = rack.captureChain()
+                    didCopy = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        didCopy = false
+                    }
+                }.disabled(rack.effects.isEmpty)
+                Button("Paste Chain", systemImage: "doc.on.clipboard") {
+                    if rack.effects.isEmpty {
+                        rack.insert(rack.copied)
+                    } else {
+                        isPasting = true
+                    }
+                }.disabled(rack.copied.isEmpty)
+            } label: {
+                Image(systemName: didCopy ? "checkmark" : "ellipsis")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(didCopy ? accent : .secondary)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .modifier(PanelMenuStyle())
+            .accessibilityLabel("Chain actions").help("Copy or paste chain")
         }
     }
 
@@ -172,8 +194,5 @@ struct PanelView: View {
             }
         }
         .frame(height: listHeight)
-        .background(scheme == .dark ? .white.opacity(0.055) : .white, in: RoundedRectangle(cornerRadius: 14))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.07)))
     }
 }

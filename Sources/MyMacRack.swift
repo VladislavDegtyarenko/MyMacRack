@@ -116,6 +116,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
                              closeUnused: closeUnusedEditors, themeChanged: applyTheme,
                              maxHeight: height).myMacRackTheme(rack)
         let host = NSHostingView(rootView: root)
+        host.wantsLayer = true
         host.sizingOptions = [.preferredContentSize, .minSize, .maxSize]
         panel.contentView = host
         panel.setContentSize(host.fittingSize)
@@ -321,6 +322,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let x = min(max(bounds.minX + 8, button.frame.midX - Layout.width / 2), bounds.maxX - Layout.width - 8)
         panelOrigin = NSPoint(x: x, y: bounds.maxY - 5)
         panel.setFrameTopLeftPoint(panelOrigin)
+        panel.reveal(from: button.frame.midX)
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         rack.isPanelVisible = panel.isVisible

@@ -2,21 +2,23 @@ import SwiftUI
 
 struct OutputControls: View {
     @Bindable var rack: Rack
+    let spectrumLimit: Int
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var volumeDisabled: Bool {
         rack.session != nil && !rack.live.usesSoftware && rack.live.selected?.volume == nil
     }
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 12) {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Image(systemName: rack.output.symbol)
-                    .font(.system(size: 23, weight: .medium))
-                    .frame(width: 44, height: 44)
+                    .font(.system(size: 21, weight: .medium))
+                    .frame(width: 40, height: 40)
                     .foregroundStyle(Color.accent(scheme))
                     .background(Color.accent(scheme).opacity(0.11), in: RoundedRectangle(cornerRadius: 12))
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 0) {
                     Menu {
                         Button {
                             if let session = rack.session {
@@ -47,40 +49,43 @@ struct OutputControls: View {
                         }
                     } label: {
                         HStack(spacing: 5) {
-                            Text(rack.output.rawValue).lineLimit(1).truncationMode(.middle).font(.system(size: 16, weight: .semibold))
-                            Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+                            Text(rack.output.rawValue).lineLimit(1).truncationMode(.middle).font(.system(size: 14, weight: .semibold))
+                            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                         }
+                        .padding(.horizontal, 6).frame(height: 22).contentShape(Rectangle())
                     }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                    .modifier(PanelMenuStyle()).padding(.leading, -6)
                     .tint(Color.primary).accessibilityLabel("Output, \(rack.output.rawValue)")
                     if rack.session != nil && rack.live.selected == nil {
                         Text("Output unavailable")
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                             .lineLimit(1).minimumScaleFactor(0.9)
                     } else {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 2) {
+                            let fixedRate = rack.live.selected?.rates.count == 1
+                            let fixedBuffer = rack.live.selected?.buffers.count == 1
                             Menu {
                                 ForEach(rack.live.selected?.rates ?? [44_100, 48_000, 96_000], id: \.self) { rate in
                                     Button(rateLabel(rate)) { changeFormat(rate: true, value: rate) }
                                 }
                             } label: {
-                                optionLabel(rateLabel(rack.device.rate))
+                                optionLabel(rateLabel(rack.device.rate), fixed: fixedRate)
                             }
-                            .compactMenu().tint(Color.secondary).accessibilityLabel("Sample rate")
-                            .disabled(rack.live.selected?.rates.count == 1)
-                            .help(rack.live.selected?.rates.count == 1 ? "Sample rate is fixed on this output" : "Change sample rate")
+                            .modifier(PanelMenuStyle()).fixedSize().accessibilityLabel("Sample rate")
+                            .disabled(fixedRate)
+                            .help(fixedRate ? "Sample rate is fixed on this output" : "Change sample rate")
                             Text("·").foregroundStyle(.secondary)
                             Menu {
                                 ForEach(rack.live.selected?.buffers ?? [64, 128, 256, 512, 1_024], id: \.self) { buffer in
                                     Button("\(buffer) samples") { changeFormat(rate: false, value: buffer) }
                                 }
                             } label: {
-                                optionLabel("\(rack.device.buffer) samples")
+                                optionLabel("\(rack.device.buffer) samples", fixed: fixedBuffer)
                             }
-                            .compactMenu().tint(Color.secondary).accessibilityLabel("Buffer size")
-                            .disabled(rack.live.selected?.buffers.count == 1)
-                            .help(rack.live.selected?.buffers.count == 1 ? "Buffer size is fixed on this output" : "Change buffer size")
-                        }
+                            .modifier(PanelMenuStyle()).fixedSize().accessibilityLabel("Buffer size")
+                            .disabled(fixedBuffer)
+                            .help(fixedBuffer ? "Buffer size is fixed on this output" : "Change buffer size")
+                        }.padding(.leading, -6)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 Text(rack.followsSystem ? "Default" : "Fixed")
@@ -90,6 +95,9 @@ struct OutputControls: View {
                     .padding(.horizontal, 7).padding(.vertical, 3)
                     .background(.primary.opacity(0.06), in: Capsule())
             }
+            .id(rack.output.id)
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: rack.output.id)
             HStack(spacing: 9) {
                 IconButton(symbol: rack.device.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                            label: rack.device.isMuted ? "Unmute" : "Mute", color: .primary) {
@@ -103,6 +111,7 @@ struct OutputControls: View {
                     .font(.system(size: 13, weight: .medium)).monospacedDigit()
                     .frame(width: 40, alignment: .trailing)
             }
+            .padding(.vertical, 4)
             if rack.live.usesSoftware {
                 HStack {
                     Text(rack.keysUnavailable ? "Software volume · Slider only" : "Software volume · Keys active")
@@ -130,28 +139,28 @@ struct OutputControls: View {
             }
             if rack.showMeter || rack.showSpectrum {
                 let dark = rack.alwaysDarkAnalyzers || scheme == .dark
-                let divider = Color.primary.opacity(0.12).frame(height: 1).padding(.horizontal, 12)
-                VStack(spacing: 0) {
+                // Use part of the spectrum's top margin above the meter so swapping keeps the same height.
+                let meterInset = rack.showMeter && (!rack.showSpectrum || !rack.spectrumFirst) ? Meter.topInset : 0
+                VStack(spacing: -meterInset) {
                     if rack.showSpectrum && rack.spectrumFirst {
-                        OutputSpectrum(rack: rack)
-                        if rack.showMeter { divider }
+                        OutputSpectrum(rack: rack, heightLimit: spectrumLimit)
+                            .zIndex(1)
                     }
                     if rack.showMeter {
                         Meter(rack: rack)
+                            .zIndex(rack.spectrumFirst ? 0 : 1)
                     }
                     if rack.showSpectrum && !rack.spectrumFirst {
-                        if rack.showMeter { divider }
-                        OutputSpectrum(rack: rack)
+                        OutputSpectrum(rack: rack, heightLimit: spectrumLimit)
                     }
                 }
+                .padding(.top, meterInset)
+                .padding(.bottom, AnalyzerResizeHandle.bottomInset)
                 .environment(\.colorScheme, dark ? .dark : .light)
-                .background(dark ? Color.meterBackground : Color.paper, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke((dark ? Color.white : .black).opacity(0.07), lineWidth: 0.6))
+                .background(dark ? Color.meterBackground : Color.paper, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke((dark ? Color.white : .black).opacity(0.07), lineWidth: 0.6))
             }
         }
-        .padding(14)
-        .background(scheme == .dark ? Color.white.opacity(0.055) : .white, in: RoundedRectangle(cornerRadius: 15))
-        .overlay(RoundedRectangle(cornerRadius: 15).stroke(.primary.opacity(0.07), lineWidth: 0.7))
     }
 
     private func changeFormat(rate: Bool, value: Int) {
@@ -169,11 +178,14 @@ struct OutputControls: View {
         String(format: rate % 1_000 == 0 ? "%.0f kHz" : "%.1f kHz", Double(rate) / 1_000)
     }
 
-    private func optionLabel(_ text: String) -> some View {
+    private func optionLabel(_ text: String, fixed: Bool) -> some View {
         HStack(spacing: 4) {
             Text(text)
-            Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+            if !fixed {
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+            }
         }
         .font(.system(size: 12)).foregroundStyle(.secondary)
+        .padding(.horizontal, 6).frame(height: 20).contentShape(Rectangle())
     }
 }

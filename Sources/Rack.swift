@@ -50,18 +50,6 @@ struct Plugin: Hashable, Codable {
     static let filter = Plugin(name: "Low Pass Filter", format: "AU", categories: ["Filter"])
     static let allCases = [equalizer, compressor, reverb, filter]
 
-    var artwork: Plugin {
-        if name.contains("Pro-Q") {
-            return .equalizer
-        }
-
-        if name.contains("Pro-C") {
-            return .compressor
-        }
-
-        return name.contains("Supermassive") ? .reverb : .filter
-    }
-
     var parameters: [String] {
         switch self {
         case .equalizer: ["Frequency", "Gain", "Bandwidth"]
@@ -136,7 +124,11 @@ enum SceneState: String, CaseIterable {
     var session: AudioSession?
     var live = AudioSession.State()
     var levels = [MeterReading(), MeterReading()]
-    var spectrum = [Float]()
+    private(set) var spectrum = [Float]()
+    private(set) var spectrumLayers = [[Float]]()
+    @ObservationIgnored private var recentSpectra = [[Float]]()
+    private static let TRAIL_LAYERS = 6
+    private static let TRAIL_INTERVAL = 0.19
     var hostFailed = false
     var hostLoading = false
     var unavailable = Set<UUID>()
@@ -257,6 +249,15 @@ enum SceneState: String, CaseIterable {
     }
     var alwaysDarkAnalyzers = true
     var spectrumFirst = false
+    var spectrumHeight = AnalyzerHeight.spectrum.normal
+    var meterHeight = AnalyzerHeight.meter.normal
+    var spectrumTrail = false {
+        didSet {
+            if !spectrumTrail {
+                clearSpectrumTrail()
+            }
+        }
+    }
     var showMeter = true {
         didSet {
             if oldValue != showMeter {
@@ -310,8 +311,11 @@ enum SceneState: String, CaseIterable {
             rmsMilliseconds = saved.rms
             alwaysDarkAnalyzers = saved.alwaysDarkAnalyzers ?? true
             spectrumFirst = saved.spectrumFirst ?? false
+            spectrumHeight = AnalyzerHeight.spectrum.clamped(saved.spectrumHeight)
+            meterHeight = AnalyzerHeight.meter.clamped(saved.meterHeight)
             showMeter = saved.showMeter ?? true
             showSpectrum = saved.showSpectrum ?? true
+            spectrumTrail = saved.spectrumTrail ?? false
             if let size = saved.spectrumSize, SpectrumAnalyzer.FFT_SIZES.contains(size) {
                 spectrumSize = size
             }
@@ -338,11 +342,40 @@ enum SceneState: String, CaseIterable {
 
     private var spectrumRequest = 0
 
+    /** Sample the last 1.14 seconds of display data at the live refresh rate. */
+    func updateSpectrum(_ bands: [Float]) {
+        let countChanged = bands.count != spectrum.count
+        if spectrum != bands { spectrum = bands }
+        guard spectrumTrail else { return }
+
+        let hasSignal = bands.contains { $0 > SpectrumAnalyzer.FLOOR_DB }
+        if countChanged || !hasSignal { clearSpectrumTrail() }
+        guard hasSignal else { return }
+
+        let spacing = Double(analyzerFPS) * Self.TRAIL_INTERVAL
+        let layers = (1...Self.TRAIL_LAYERS).compactMap { layer -> [Float]? in
+            let delay = max(1, Int((Double(layer) * spacing).rounded()))
+            let index = recentSpectra.count - delay
+            return index >= 0 ? recentSpectra[index] : nil
+        }
+        if layers != spectrumLayers { spectrumLayers = layers }
+        recentSpectra.append(bands)
+        if recentSpectra.count > Int((Double(Self.TRAIL_LAYERS) * spacing).rounded()) {
+            recentSpectra.removeFirst()
+        }
+    }
+
+    /** Discard all readings when the graph resets or the trail is disabled. */
+    private func clearSpectrumTrail() {
+        recentSpectra.removeAll(keepingCapacity: true)
+        if !spectrumLayers.isEmpty { spectrumLayers = [] }
+    }
+
     /** Invalidate queued readings when the graph or panel goes away. */
     private func syncAnalyzers() {
         spectrumRequest += 1
         let request = spectrumRequest
-        spectrum = []
+        updateSpectrum([])
         let active = isPanelVisible && live.isOn && !live.waiting
         guard active && showSpectrum else {
             session?.setAnalyzers(fps: active && showMeter ? analyzerFPS : nil, size: spectrumSize, nil)
@@ -351,8 +384,8 @@ enum SceneState: String, CaseIterable {
 
         session?.setAnalyzers(fps: analyzerFPS, size: spectrumSize) { [weak self] bands in
             DispatchQueue.main.async {
-                guard let self, self.spectrumRequest == request, self.spectrum != bands else { return }
-                self.spectrum = bands
+                guard let self, self.spectrumRequest == request else { return }
+                self.updateSpectrum(bands)
             }
         }
     }
