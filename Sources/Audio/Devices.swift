@@ -108,12 +108,12 @@ enum Devices {
         read(system, kAudioHardwarePropertyDefaultOutputDevice, UInt32(0)) ?? 0
     }
 
-    /** Detect a Mac audio client without starting an audio stream. */
-    static func hasOtherOutput(on device: AudioDevice) -> Bool {
+    /** The global tap also mutes apps that route audio to a non-default device. */
+    static func hasOtherOutput() -> Bool {
         objects(system, kAudioHardwarePropertyProcessObjectList).contains { process in
-            read(process, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1
-                && read(process, kAudioProcessPropertyPID, pid_t(0)) != getpid()
-                && objects(process, kAudioProcessPropertyDevices, scope: outputScope).contains(device.object)
+            guard read(process, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1,
+                  let pid = read(process, kAudioProcessPropertyPID, pid_t(0)) else { return false }
+            return pid != getpid()
         }
     }
 

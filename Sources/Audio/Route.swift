@@ -3,7 +3,8 @@ import Foundation
 
 /** All changes to the route run on one control queue, outside both audio callbacks. */
 final class Route {
-    private let tap = SystemTap()
+    private var tap = SystemTap()
+    private var renewCapture = false
     private let output = Playback()
     private let bridge = bridgeCreate()!
     private var spectrum: SpectrumAnalyzer?
@@ -17,8 +18,10 @@ final class Route {
     private(set) var capturing = false
     private(set) var isParked = false
 
-    func isParked(on device: AudioDevice) -> Bool {
-        isParked && activeID == device.object
+    /** An existing stream can drain effect tails. Only another app can start a new one. */
+    static func shouldPlay(activeID: AudioObjectID?, device: AudioDevice,
+                           hasClient: @autoclosure () -> Bool) -> Bool {
+        activeID == device.object || hasClient()
     }
 
     func setGain(_ gain: Float) {
@@ -39,22 +42,54 @@ final class Route {
 
     /** Stop only playback while waiting for the same device to reconnect. */
     func suspend() {
+        isParked = false
         guard activeID != nil else { return }
         output.stop()
         bridgeSuspend(bridge)
         spectrum?.reset()
         activeID = nil
-        isParked = false
+    }
+
+    /** Even a parked tap can retain the capture clock from before sleep. */
+    func sleep() {
+        renewCapture = true
+        guard capturing else { return }
+        do {
+            try park()
+        } catch {
+            suspend()
+        }
+    }
+
+    /** Keep direct audio muted until the replacement owns the mute. */
+    func prepareCapture(_ prepare: (SystemTap) throws -> Void) throws {
+        if renewCapture {
+            let replacement = SystemTap()
+            try prepare(replacement)
+            if capturing {
+                try tap.pause()
+                capturing = false
+            }
+
+            tap.stop()
+            tap = replacement
+            renewCapture = false
+        } else if !capturing {
+            try prepare(tap)
+        }
     }
 
     /** Release playback and capture I/O while the tap keeps direct playback muted. */
     func park() throws {
-        guard activeID != nil, !isParked else { return }
-        try tap.pause()
-        output.stop()
-        bridgeSuspend(bridge)
-        spectrum?.reset()
-        capturing = false
+        guard !isParked else { return }
+        if capturing {
+            try tap.pause()
+            capturing = false
+        } else {
+            try tap.prepare(bridge: bridge)
+        }
+
+        suspend()
         isParked = true
     }
 
@@ -74,9 +109,14 @@ final class Route {
         }
     }
 
-    /** Starts playback in silence before allowing macOS to suppress the direct signal. */
+    /** Keep the direct signal muted while waiting for another application to start playback. */
     @discardableResult func connect(_ device: AudioDevice, gain: Float = 1) throws -> Bool {
-        if !isParked, activeID == device.object, outputRate == device.rate,
+        if !Self.shouldPlay(activeID: activeID, device: device, hasClient: Devices.hasOtherOutput()) {
+            try park()
+            return false
+        }
+
+        if activeID == device.object, outputRate == device.rate,
            blockSize == device.buffer, tap.rate == inputRate {
             setGain(gain)
             return false
@@ -85,9 +125,7 @@ final class Route {
         suspend()
         do {
             try output.prepare(device, bridge: bridge)
-            if !capturing {
-                try tap.prepare(bridge: bridge)
-            }
+            try prepareCapture { try $0.prepare(bridge: bridge) }
 
             guard let rate = tap.rate, rate.isFinite, rate > 0, device.rate.isFinite, device.rate > 0,
                   (0.125...8.0).contains(rate / device.rate), max(tap.buffer, device.buffer) <= 8192 else {
@@ -163,6 +201,7 @@ final class Route {
         activeID = nil
         isParked = false
         tap.stop()
+        renewCapture = false
         capturing = false
     }
 
