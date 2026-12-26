@@ -10,6 +10,7 @@ final class ChainHost {
     private var device: UInt32 = 0
     private var automatic = false
     private var bypass: GlobalBypassMode?
+    private var audioEnabled = true
     private var missing = Set<UUID>()
     var onLoading: ((Bool) -> Void)?
     var onUnavailable: ((Set<UUID>) -> Void)?
@@ -40,7 +41,7 @@ final class ChainHost {
     var onMissingState: ((String?) -> Void)?
 
     /** The reader signals directly so Quit can wait briefly without needing the main run loop. */
-    private func receive(_ number: Int, encoded: [String: String], points: [String: [Double]]) {
+    private func receive(_ number: Int, encoded: [String: String], points: [String: [Double]], deferred: [String]) {
         condition.lock()
         guard number > received else {
             condition.unlock()
@@ -59,7 +60,7 @@ final class ChainHost {
             }
         }
 
-        let captured = Set(encoded.keys)
+        let captured = Set(encoded.keys).union(deferred)
         capturedIDs = captured
         received = number
         condition.broadcast()
@@ -165,7 +166,7 @@ final class ChainHost {
                               let reply = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(ChainHost.replyPrefix.count))) as? [String: Any] else { continue }
                         if let number = reply["snapshot"] as? Int, let encoded = reply["states"] as? [String: String] {
                             let points = reply["positions"] as? [String: [Double]] ?? [:]
-                            self?.receive(number, encoded: encoded, points: points)
+                            self?.receive(number, encoded: encoded, points: points, deferred: reply["deferred"] as? [String] ?? [])
                             continue
                         }
 
@@ -179,7 +180,7 @@ final class ChainHost {
                                 self.missing = Set(ids.compactMap(UUID.init(uuidString:)))
                                 self.onUnavailable?(self.missing)
                                 self.confirmedRevision = error.isEmpty ? revision : nil
-                                if error.isEmpty, let memory = self.memory {
+                                if error.isEmpty, self.audioEnabled, let memory = self.memory {
                                     transportApprove(memory, revision, self.device)
                                 }
                             }
@@ -192,13 +193,18 @@ final class ChainHost {
     }
 
     /** Reordering or changing rate invalidates queued audio. Mix edits use the active route. */
-    func update(_ effects: [Effect], rate: Int, device: UInt32, automatic: Bool,
-                bypass: GlobalBypassMode? = nil, retry: Bool = false) {
+    func update(_ effects: [Effect], rate: Int?, device: UInt32?, automatic: Bool,
+                bypass: GlobalBypassMode? = nil, audioEnabled: Bool = true, retry: Bool = false) {
+        guard !audioEnabled || (rate != nil && device != nil) else { return }
+        let rate = rate ?? sampleRate
+        let device = device ?? self.device
         let reload = retry || device != self.device || automatic != self.automatic || rate != sampleRate
+            || audioEnabled != self.audioEnabled
         guard let memory, rate > 0, process.isRunning, effects != previous || bypass != self.bypass || reload else { return }
         self.device = device
         self.automatic = automatic
         self.bypass = bypass
+        self.audioEnabled = audioEnabled
         let previousIDs = Set(previous.map(\.id))
         if !previousIDs.isSubset(of: effects.map(\.id)) {
             capture()
@@ -227,7 +233,7 @@ final class ChainHost {
             return row
         }
         send(["revision": revision, "rate": rate, "effects": rows, "automatic": automatic,
-              "globalBypass": bypass?.rawValue ?? 0])
+              "globalBypass": bypass?.rawValue ?? 0, "audioEnabled": audioEnabled])
     }
 
     func open(_ effect: Effect) {

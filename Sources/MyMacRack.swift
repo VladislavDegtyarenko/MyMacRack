@@ -72,6 +72,11 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let notifications = NSWorkspace.shared.notificationCenter
         notifications.addObserver(self, selector: #selector(willSleep(_:)), name: NSWorkspace.willSleepNotification, object: nil)
         notifications.addObserver(self, selector: #selector(didWake(_:)), name: NSWorkspace.didWakeNotification, object: nil)
+        #if DAILY_TEST
+        rack.runsEffectsWithoutCapture = true
+        #else
+        rack.runsEffectsWithoutCapture = CommandLine.arguments.contains("--check-plugins")
+        #endif
         rack.attach(AudioSession(transport: chain.memory), saved: saved)
         if store != nil {
             updates.start(rack: rack) { [weak self] in
@@ -222,21 +227,31 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.terminate(nil)
     }
 
+    /** Load real instances before capture and wait for the helper's reply. */
+    private func prepareTestEffects() async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(15)
+        while rack.live.selected == nil && !rack.hostFailed && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard rack.live.selected != nil, !rack.hostFailed else { return false }
+
+        let previous = rack.runsEffectsWithoutCapture
+        rack.runsEffectsWithoutCapture = true
+        defer { rack.runsEffectsWithoutCapture = previous }
+        loadTestEffects()
+        guard rack.effects.count == 3, rack.hostLoading else { return false }
+        while rack.hostLoading && !rack.hostFailed && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return !rack.hostLoading && !rack.hostFailed && rack.hostIssue == nil && rack.unavailable.isEmpty
+    }
+
     /** Exercise the packaged app under its own audio permission. Emit only numeric diagnostics. */
     private func checkAudio() async {
         try? await Task.sleep(for: .seconds(1))
         guard let session = rack.session else { return }
-        if CommandLine.arguments.contains("--with-effects") {
-            loadTestEffects()
-            try? await Task.sleep(for: .seconds(1))
-            guard rack.effects.count == 3, rack.hostIssue == nil, !rack.hostFailed else {
-                print("Effect check unavailable", rack.hostIssue ?? "Check the catalog")
-                NSApp.terminate(nil)
-                return
-            }
-        }
-
-        if CommandLine.arguments.contains("--simulate-missing-output") {
+        let simulateMissing = CommandLine.arguments.contains("--simulate-missing-output")
+        if simulateMissing {
             // The first capture can be delayed by macOS audio authorization.
             let deadline = ContinuousClock.now + .seconds(30)
             while !rack.live.waiting && rack.live.issue == nil && ContinuousClock.now < deadline {
@@ -254,7 +269,17 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
             print("Waiting for missing output. Selecting System Default.")
             session.select(nil)
-        } else {
+        }
+
+        if CommandLine.arguments.contains("--with-effects") {
+            guard await prepareTestEffects() else {
+                print("Effect check unavailable", rack.hostIssue ?? "Could not confirm all three effects")
+                NSApp.terminate(nil)
+                return
+            }
+        }
+
+        if !simulateMissing {
             session.enable(true)
         }
 
@@ -384,6 +409,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func showEditor(_ effect: Effect) {
+        guard rack.canOpenEditor(effect) else { return }
         if rack.session != nil {
             chain.open(effect)
             return

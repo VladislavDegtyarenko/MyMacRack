@@ -1,27 +1,125 @@
 #pragma once
 #include "EditorWindow.hpp"
 #include "GlobalBypass.hpp"
-#include <numeric>
 #include <thread>
 
 struct Slot {
+    enum class Phase { active, fading, parked };
+    enum class PlaybackChange { ready, failed, latencyChanged };
+
     NSString *id;
     Instance plugin;
     MMREditorWindow *window = nil;
+    NSData *savedState = nil;
+    NSArray *savedPosition = nil;
     Mix mix;
+    std::atomic<Phase> phase{Phase::parked};
+    std::atomic<float> wet{1};
+    std::atomic<bool> bypassed{false};
+    bool loaded = false;
+    bool failed = false;
+    bool triedToRetire = false;
+    bool needsWarmup = false;
+    unsigned warmup = 0;
 
     ~Slot() { [window detach]; }
 
+    /** Recreate the instance on the command thread before giving it to the worker. */
+    bool load(NSDictionary *item, double rate) {
+        if (!plugin && (!item[@"state"] || savedState)) {
+            plugin = instantiate(item[@"plugin"], rate);
+            if (plugin && ((savedState && !plugin->restore(savedState)) || plugin->latency() > rate * 4)) {
+                plugin.reset();
+            }
+        }
+
+        failed = !plugin;
+        loaded = loaded || !failed;
+        return !failed;
+    }
+
+    /** Only the worker acknowledges that it has finished calling a fading instance. */
+    void parkAfterFade() {
+        auto expected = Phase::fading;
+        if (phase.compare_exchange_strong(expected, Phase::parked)) {
+            needsWarmup = true;
+            mix.settleDry();
+        }
+    }
+
+    /** Parked instances stay on the command thread until a restore succeeds. */
+    PlaybackChange requestPlayback(bool enabled, NSDictionary *item, double rate) {
+        auto expected = enabled ? Phase::fading : Phase::active;
+        if (phase.compare_exchange_strong(expected, enabled ? Phase::active : Phase::fading) ||
+            !enabled || expected == Phase::active) {
+            return PlaybackChange::ready;
+        }
+
+        if (failed || !load(item, rate)) {
+            return PlaybackChange::failed;
+        }
+
+        if (plugin->latency() != mix.latency()) {
+            return PlaybackChange::latencyChanged;
+        }
+
+        triedToRetire = false;
+        phase.store(Phase::active);
+        return PlaybackChange::ready;
+    }
+
+    NSArray *position() {
+        if (window) {
+            NSRect frame = window.frame;
+            return @[@(NSMinX(frame)), @(NSMaxY(frame))];
+        }
+
+        return savedPosition;
+    }
+
+    /** Save the top left corner before releasing just the editor on the main thread. */
+    void releaseEditor() {
+        if (window) {
+            savedPosition = position();
+            [window detach];
+            window = nil;
+        }
+        plugin->releaseEditor();
+    }
+
+    /** AppKit has finished closing the window. A minimized editor is still shown. */
+    void releaseClosedEditor() {
+        if (window && !window.shown) {
+            releaseEditor();
+        }
+    }
+
+    /** Keep a parked instance if it fails to serialize its current settings. */
+    void retire() {
+        if (phase.load() != Phase::parked || !plugin || triedToRetire) {
+            return;
+        }
+
+        triedToRetire = true;
+        releaseEditor();
+        if (NSData *state = plugin->save()) {
+            savedState = state;
+            plugin.reset();
+        }
+    }
+
     /** Keep one window per instance. Only native views receive plugin GUI callbacks. */
     bool open(NSString *name, NSArray *position = nil) {
+        releaseClosedEditor();
         if (window && [window present]) {
             return true;
         }
 
         auto present = [&](Processor *owner, NSView *view) {
             window = [[MMREditorWindow alloc] initWithProcessor:owner view:view title:name];
-            if (position.count == 2) {
-                [window restoreTopLeft:NSMakePoint([position[0] doubleValue], [position[1] doubleValue])];
+            NSArray *point = savedPosition ?: position;
+            if (point.count == 2) {
+                [window restoreTopLeft:NSMakePoint([point[0] doubleValue], [point[1] doubleValue])];
             }
             return bool([window present]);
         };
@@ -33,13 +131,14 @@ struct Slot {
             }
         }
 
-        [window detach];
+        releaseEditor();
         return present(nullptr, parameterEditor(plugin.get()));
     }
 };
 
 class Chain {
     mymacrack::Transport *link;
+    semaphore_t inputReady;
     std::thread worker;
     std::atomic<bool> running{false};
     std::atomic<bool> processing{false};
@@ -58,15 +157,28 @@ class Chain {
         std::copy_n(input.left, frames, dry.left);
         std::copy_n(input.right, frames, dry.right);
         for (auto &slot : slots) {
-            if (!slot->plugin) {
+            if (slot->phase.load() == Slot::Phase::parked) {
+                slot->mix.target = 0;
+                slot->mix.blend(dry.channels, wet.channels, frames);
                 continue;
+            }
+
+            if (slot->needsWarmup) {
+                slot->warmup = slot->mix.latency();
+                slot->needsWarmup = false;
             }
 
             if (!slot->plugin->render(dry, wet, frames)) {
                 return false;
             }
 
+            const bool IS_BYPASSED = slot->bypassed.load();
+            slot->mix.target = IS_BYPASSED || slot->warmup > 0 ? 0 : slot->wet.load();
+            slot->warmup -= std::min(slot->warmup, frames);
             slot->mix.blend(dry.channels, wet.channels, frames);
+            if (IS_BYPASSED && slot->mix.isDry()) {
+                slot->parkAfterFade();
+            }
         }
         return true;
     }
@@ -75,6 +187,7 @@ class Chain {
     void stop() {
         running.store(false);
         if (worker.joinable()) {
+            semaphore_signal(inputReady);
             for (int i = 0; processing.load() && i < 1000; ++i) {
                 usleep(1000);
             }
@@ -90,15 +203,41 @@ class Chain {
     void work() {
         processing = true;
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-        unsigned idle = 0;
+        // A quiet stream still needs to finish a pending bypass fade.
+        constexpr mach_timespec_t IDLE_TIMEOUT{0, 250000000};
         while (running.load()) {
-            auto request = link->input.front();
-            if (!request) {
-                usleep(++idle > 1000 ? 1500 : 100);
+            auto result = semaphore_timedwait(inputReady, IDLE_TIMEOUT);
+            if (!running.load()) {
+                break;
+            }
+
+            if (result == KERN_ABORTED) {
                 continue;
             }
 
-            idle = 0;
+            if (result != KERN_SUCCESS && result != KERN_OPERATION_TIMED_OUT) {
+                renderFailed.store(true);
+                break;
+            }
+
+            auto request = link->input.front();
+            if (!request) {
+                if (result == KERN_OPERATION_TIMED_OUT) {
+                    const auto MODE = bypassMode.load();
+                    if (MODE != BypassMode::active) {
+                        bypass.settleWithoutInput(MODE);
+                    }
+
+                    for (auto &slot : slots) {
+                        if (MODE != BypassMode::active || slot->bypassed.load()) {
+                            slot->parkAfterFade();
+                        }
+                    }
+                }
+
+                continue;
+            }
+
             auto reply = link->output.reserve();
             if (reply && request->route == link->route.load() && request->frames <= MAX_FRAMES &&
                 request->rate == rate && link->revision.load() == revision) {
@@ -111,9 +250,18 @@ class Chain {
                     input.right[i] = request->samples[2 * i + 1];
                 }
 
-                if (!renderFailed.load() && !bypass.process(bypassMode.load(), input.channels, dry.channels,
-                                                           request->frames, [&] { return render(request->frames); })) {
-                    renderFailed.store(true);
+                if (!renderFailed.load()) {
+                    const auto MODE = bypassMode.load();
+                    if (!bypass.process(MODE, input.channels, dry.channels, request->frames,
+                                        [&] { return render(request->frames); })) {
+                        renderFailed.store(true);
+                    }
+
+                    if (MODE != BypassMode::active && bypass.isDry()) {
+                        for (auto &slot : slots) {
+                            slot->parkAfterFade();
+                        }
+                    }
                 }
 
                 if (!renderFailed.load()) {
@@ -134,19 +282,20 @@ class Chain {
         processing = false;
     }
 
-    static float wetAmount(NSDictionary *item) {
-        return [item[@"bypass"] boolValue] ? 0 : std::clamp([item[@"wet"] floatValue], 0.f, 1.f);
+    static void setMix(Slot &slot, NSDictionary *item) {
+        slot.wet.store(std::clamp([item[@"wet"] floatValue], 0.f, 1.f));
+        slot.bypassed.store([item[@"bypass"] boolValue]);
     }
 
 public:
-    explicit Chain(mymacrack::Transport *transport) : link(transport) {}
+    Chain(mymacrack::Transport *transport, semaphore_t signal) : link(transport), inputReady(signal) {}
     ~Chain() { stop(); }
 
     /** Report unavailable slots by instance, even when two effects share a name. */
     NSArray *unavailable() {
         NSMutableArray *ids = [NSMutableArray array];
         for (auto &slot : slots) {
-            if (!slot->plugin) {
+            if (slot->failed) {
                 [ids addObject:slot->id];
             }
         }
@@ -154,24 +303,49 @@ public:
     }
 
     /** Capture native state on the plug-in main thread, never the render worker. */
-    NSDictionary *snapshot(NSMutableDictionary *positions) {
+    NSDictionary *snapshot(NSMutableDictionary *positions, NSMutableArray *deferred) {
         NSMutableDictionary *states = [NSMutableDictionary dictionary];
         for (auto &slot : slots) {
-            if (!slot->plugin) {
-                continue;
+            if (NSArray *point = slot->position()) {
+                positions[slot->id] = point;
             }
 
-            if (slot->window) {
-                NSRect frame = slot->window.frame;
-                positions[slot->id] = @[@(NSMinX(frame)), @(NSMaxY(frame))];
-            }
-
-            NSData *data = slot->plugin->save();
+            NSData *data = slot->plugin ? slot->plugin->save() : slot->savedState;
             if (data) {
                 states[slot->id] = [data base64EncodedStringWithOptions:0];
+            } else if (!slot->loaded && !slot->failed) {
+                [deferred addObject:slot->id];
             }
         }
         return states;
+    }
+
+    /** Apply mix and bypass commands while preserving the active audio route. */
+    NSString *updateMix(NSDictionary *command, BypassMode mode) {
+        NSArray *items = command[@"effects"];
+        NSString *blocked = nil;
+        for (unsigned i = 0; i < items.count; ++i) {
+            auto &slot = *slots[i];
+            setMix(slot, items[i]);
+            bool enabled = mode == BypassMode::active && !slot.bypassed.load();
+            auto result = slot.requestPlayback(enabled, items[i], rate);
+            if (result == Slot::PlaybackChange::latencyChanged) {
+                stop();
+                return configure(command);
+            }
+
+            if (result == Slot::PlaybackChange::failed && !automatic && !blocked) {
+                blocked = [NSString stringWithFormat:@"Cannot load %@.", items[i][@"plugin"][@"name"]];
+            }
+        }
+
+        configuration = items;
+        bypassMode.store(mode);
+        if (blocked) {
+            stop();
+        }
+
+        return blocked;
     }
 
     /** Preserve live instances and editor windows through reordering. */
@@ -180,29 +354,27 @@ public:
         double hz = [command[@"rate"] doubleValue];
         uint64_t nextRevision = [command[@"revision"] unsignedLongLongValue];
         const auto MODE = BypassMode([command[@"globalBypass"] intValue]);
-        if (nextRevision == revision && running && items.count == slots.size()) {
-            for (unsigned i = 0; i < items.count; ++i) {
-                slots[i]->mix.target.store(wetAmount(items[i]));
-            }
-            configuration = items;
-            bypassMode.store(MODE);
-            return nil;
+        const bool ENABLED = !command[@"audioEnabled"] || [command[@"audioEnabled"] boolValue];
+        if (ENABLED && nextRevision == revision && running && items.count == slots.size()) {
+            return updateMix(command, MODE);
         }
 
         stop();
         automatic = [command[@"automatic"] boolValue];
         NSString *blocked = nil;
         std::vector<std::shared_ptr<Slot>> next;
-        std::vector<unsigned> latencies;
+        unsigned chainLatency = 0;
         for (NSDictionary *item in items) {
             std::shared_ptr<Slot> slot;
             NSData *state = nil;
+            NSArray *position = nil;
             for (auto &old : slots) {
-                if (old->plugin && [old->id isEqual:item[@"id"]]) {
-                    if (rate == hz) {
+                if ([old->id isEqual:item[@"id"]]) {
+                    if (rate == hz && !old->failed) {
                         slot = old;
                     } else {
-                        state = old->plugin->save();
+                        state = old->plugin ? old->plugin->save() : old->savedState;
+                        position = old->position();
                     }
                     break;
                 }
@@ -211,36 +383,45 @@ public:
             if (!slot) {
                 slot = std::make_shared<Slot>();
                 slot->id = item[@"id"];
-                if (!state && item[@"state"]) {
-                    state = [[NSData alloc] initWithBase64EncodedString:item[@"state"] options:0];
-                }
-
-                if (!item[@"state"] || state) {
-                    slot->plugin = instantiate(item[@"plugin"], hz);
-                }
-                if (slot->plugin && state && !slot->plugin->restore(state)) {
-                    slot->plugin.reset();
-                }
+                slot->savedState = state ?: (item[@"state"] ?
+                    [[NSData alloc] initWithBase64EncodedString:item[@"state"] options:0] : nil);
+                slot->savedPosition = position;
             }
 
-            unsigned latency = slot->plugin ? slot->plugin->latency() : 0;
+            setMix(*slot, item);
+            bool play = ENABLED && MODE == BypassMode::active && !slot->bypassed.load();
+            if (ENABLED && (play || !slot->loaded)) {
+                slot->load(item, hz);
+            }
+
+            unsigned latency = slot->plugin ? slot->plugin->latency() : slot->mix.latency();
             if (latency > hz * 4) {
-                slot = std::make_shared<Slot>();
-                slot->id = item[@"id"];
+                slot->phase.store(Slot::Phase::parked);
+                slot->retire();
+                slot->failed = true;
                 latency = 0;
             }
 
-            if (!slot->plugin && !automatic && ![item[@"bypass"] boolValue] && !blocked) {
+            if (play && slot->failed && !automatic && !blocked) {
                 blocked = [NSString stringWithFormat:@"Cannot load %@.", item[@"plugin"][@"name"]];
             }
-            latencies.push_back(latency);
+
+            bool active = play && !slot->failed;
+            slot->phase.store(active ? Slot::Phase::active : Slot::Phase::parked);
+            slot->mix.prepare(latency, hz, active ? slot->wet.load() : 0);
+            slot->needsWarmup = !active;
+            slot->warmup = 0;
+            if (active) {
+                slot->triedToRetire = false;
+            } else {
+                slot->retire();
+            }
+
+            chainLatency += latency;
             next.push_back(std::move(slot));
         }
 
-        for (unsigned i = 0; i < next.size(); ++i) {
-            next[i]->mix.prepare(latencies[i], hz, wetAmount(items[i]));
-        }
-        bypass.prepare(std::accumulate(latencies.begin(), latencies.end(), 0u), hz, MODE);
+        bypass.prepare(chainLatency, hz, MODE);
         bypassMode.store(MODE);
 
         configuration = items;
@@ -248,7 +429,7 @@ public:
         rate = hz;
         revision = nextRevision;
         renderFailed = false;
-        if (blocked) {
+        if (!ENABLED || blocked) {
             return blocked;
         }
 
@@ -260,7 +441,7 @@ public:
     NSString *open(NSDictionary *command) {
         for (auto &slot : slots) {
             if (slot && [slot->id isEqual:command[@"open"]]) {
-                if (!slot->plugin) {
+                if (!slot->plugin || slot->phase.load() != Slot::Phase::active || slot->bypassed.load()) {
                     return nil;
                 }
 
@@ -275,15 +456,23 @@ public:
     }
 
     NSString *idle() {
-        if (!running) {
-            return nil;
-        }
-        if (renderFailed.load()) {
+        if (running && renderFailed.load()) {
             stop();
             return @"Plug-in processing stopped. Remove the failing effect.";
         }
 
         for (auto &slot : slots) {
+            // A load failure can stop audio while other editors remain open.
+            slot->releaseClosedEditor();
+            if (!running) {
+                continue;
+            }
+
+            if (slot->phase.load() == Slot::Phase::parked) {
+                slot->retire();
+                continue;
+            }
+
             if (!slot->plugin) {
                 continue;
             }

@@ -1,4 +1,5 @@
 #include <new>
+#include <servers/bootstrap.h>
 #include "Bridge.h"
 #include "Transport.hpp"
 #include <fcntl.h>
@@ -24,11 +25,28 @@ void *transportCreate(const char *name) {
         return nullptr;
     }
 
-    return new (memory) mymacrack::Transport();
+    auto link = new (memory) mymacrack::Transport();
+    if (semaphore_create(mach_task_self(), &link->producerSignal, SYNC_POLICY_FIFO, 0) != KERN_SUCCESS) {
+        munmap(memory, bytes);
+        shm_unlink(name);
+        return nullptr;
+    }
+
+    // The restartable helper looks up its own send right using the session's unique name.
+    name_t service{};
+    strlcpy(service, name, sizeof(service));
+    if (bootstrap_register(bootstrap_port, service, link->producerSignal) != KERN_SUCCESS) {
+        transportRelease(memory, name);
+        return nullptr;
+    }
+
+    return link;
 }
 
 void transportRelease(void *memory, const char *name) {
     shm_unlink(name);
+    auto link = static_cast<mymacrack::Transport *>(memory);
+    semaphore_destroy(mach_task_self(), link->producerSignal);
     munmap(memory, sizeof(mymacrack::Transport));
 }
 

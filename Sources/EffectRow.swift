@@ -20,7 +20,7 @@ struct EffectRow: View {
             Button {
                 if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
                     toggleBypass()
-                } else {
+                } else if rack.canOpenEditor(effect) {
                     open()
                 }
             } label: {
@@ -43,7 +43,8 @@ struct EffectRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Open \(effect.plugin.rawValue) \(effect.plugin.format)")
-            .help("Open editor. Shift-click to \(bypassAction.lowercased()).")
+            .help(rack.canOpenEditor(effect) ? "Open editor. Shift-click to bypass." :
+                "Enable audio, the chain and the effect to edit. Shift-click to \(bypassAction.lowercased()).")
             .disabled(isMissing)
             MixKnob(value: mix, label: "\(effect.plugin.rawValue) Dry/Wet",
                     tint: processing ? .accent(scheme) : .secondary)

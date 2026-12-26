@@ -7,6 +7,18 @@ extension MyMacRack {
         precondition(!rack.live.isOn && !rack.hostFailed && rack.saveIssue == nil)
         if CommandLine.arguments.last == "first" {
             useDailyPlugins()
+            rack.runsEffectsWithoutCapture = false
+            let clap = rack.catalog[1]
+            rack.catalog[1].path = "/missing.clap"
+            let acceptedMissing = await prepareTestEffects()
+            precondition(!acceptedMissing && rack.unavailable.contains(rack.effects[1].id))
+            rack.effects = []
+            rack.catalog[1] = clap
+            let ready = await prepareTestEffects()
+            precondition(ready && !rack.runsEffectsWithoutCapture && !rack.live.isOn)
+            print("PASS audio diagnostic rejects missing binary and confirms three real effects before capture")
+            rack.runsEffectsWithoutCapture = true
+            rack.effects = []
             loadTestEffects(openEditors: true)
             await waitForDaily { !rack.hostLoading && editorCount >= 3 }
             precondition(panel.isVisible && rack.hostIssue == nil)

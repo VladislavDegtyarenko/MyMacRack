@@ -170,7 +170,9 @@ import Foundation
         testRack.levels[0].update(peak: 1, rms: 0.5, now: 1, hold: 2)
         testRack.levels[1].update(peak: 0.5, rms: 0.2, now: 1, hold: 2)
         precondition(testRack.levels[0].maximum > testRack.levels[1].maximum)
+        precondition(testRack.maxima == testRack.levels.map(\.maximum))
         testRack.resetMeters()
+        precondition(testRack.maxima.allSatisfy { $0 == -.infinity })
         for channel in testRack.levels {
             precondition(channel.maximum == -.infinity && channel.held == -.infinity)
             precondition(channel.rms == -.infinity && channel.peak == -.infinity)

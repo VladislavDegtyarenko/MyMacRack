@@ -1,5 +1,6 @@
 #include "Chain.hpp"
 #include <fcntl.h>
+#include <servers/bootstrap.h>
 #include <sys/mman.h>
 
 /** Isolate protocol messages from text printed by third-party libraries. */
@@ -43,7 +44,12 @@ int main(int argc, char **argv) {
             return 3;
         }
 
-        auto chain = new Chain(static_cast<mymacrack::Transport *>(mapping));
+        semaphore_t signal = MACH_PORT_NULL;
+        if (bootstrap_look_up(bootstrap_port, argv[1], &signal) != KERN_SUCCESS) {
+            return 4;
+        }
+
+        auto chain = new Chain(static_cast<mymacrack::Transport *>(mapping), signal);
         __block NSString *failure = nil;
         [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *) {
             if (NSString *issue = chain->idle()) {
@@ -64,8 +70,10 @@ int main(int argc, char **argv) {
                     dispatch_sync(dispatch_get_main_queue(), ^{
                         if (command[@"snapshot"]) {
                             NSMutableDictionary *positions = [NSMutableDictionary dictionary];
-                            NSDictionary *states = chain->snapshot(positions);
-                            sendMessage(@{@"snapshot":command[@"snapshot"], @"states":states, @"positions":positions});
+                            NSMutableArray *deferred = [NSMutableArray array];
+                            NSDictionary *states = chain->snapshot(positions, deferred);
+                            sendMessage(@{@"snapshot":command[@"snapshot"], @"states":states,
+                                          @"positions":positions, @"deferred":deferred});
                             return;
                         }
 
@@ -81,6 +89,7 @@ int main(int argc, char **argv) {
             free(line);
             dispatch_async(dispatch_get_main_queue(), ^{
                 delete chain;
+                mach_port_deallocate(mach_task_self(), signal);
                 [NSApp terminate:nil];
             });
         });

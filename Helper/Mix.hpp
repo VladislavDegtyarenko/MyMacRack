@@ -24,6 +24,10 @@ public:
 
     void blend(float **dry, float **wet, unsigned frames) {
         float goal = target.load();
+        if (goal == 0 && current == 0 && history.empty()) {
+            return;
+        }
+
         for (unsigned i = 0; i < frames; ++i) {
             current += std::clamp(goal - current, -step, step);
             for (int c = 0; c < 2; ++c) {
@@ -43,4 +47,5 @@ public:
 
     unsigned latency() const { return unsigned(history.size()); }
     bool isDry() const { return current == 0; }
+    void settleDry() { current = 0; }
 };
