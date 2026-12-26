@@ -75,9 +75,13 @@ struct AU : Processor {
     bool resizable = false;
     AudioComponentDescription description{};
 
-    ~AU() override {
+    void releaseEditor() override {
         view = nil;
         factory = nil;
+    }
+
+    ~AU() override {
+        releaseEditor();
         if (unit) {
             AudioUnitUninitialize(unit);
             AudioComponentInstanceDispose(unit);

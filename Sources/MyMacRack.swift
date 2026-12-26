@@ -72,6 +72,11 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let notifications = NSWorkspace.shared.notificationCenter
         notifications.addObserver(self, selector: #selector(willSleep(_:)), name: NSWorkspace.willSleepNotification, object: nil)
         notifications.addObserver(self, selector: #selector(didWake(_:)), name: NSWorkspace.didWakeNotification, object: nil)
+        #if DAILY_TEST
+        rack.runsEffectsWithoutCapture = true
+        #else
+        rack.runsEffectsWithoutCapture = CommandLine.arguments.contains("--check-plugins")
+        #endif
         rack.attach(AudioSession(transport: chain.memory), saved: saved)
         if store != nil {
             updates.start(rack: rack) { [weak self] in
@@ -384,6 +389,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func showEditor(_ effect: Effect) {
+        guard rack.canOpenEditor(effect) else { return }
         if rack.session != nil {
             chain.open(effect)
             return

@@ -31,6 +31,7 @@ struct Processor {
     virtual NSView *editor() = 0;
     virtual bool showEditor() { return true; }
     virtual void hideEditor() {}
+    virtual void releaseEditor() {}
     virtual bool canResize() { return false; }
     virtual NSSize adjustSize(NSSize size) { return size; }
     virtual void resizeEditor(NSSize) {}

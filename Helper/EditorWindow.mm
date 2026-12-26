@@ -4,7 +4,6 @@
     Processor *_processor;
     NSView *_editor;
     BOOL _sizing;
-    BOOL _shown;
 }
 
 /** Keep the editor inside a stable container so AppKit cannot overwrite plug-in size requests. */
@@ -148,7 +147,9 @@
 
 - (void)detach {
     [NSNotificationCenter.defaultCenter removeObserver:self];
-    [self close];
+    if (_shown || self.visible) {
+        [self close];
+    }
     self.delegate = nil;
     _processor = nullptr;
     [_editor removeFromSuperview];

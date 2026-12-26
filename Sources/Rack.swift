@@ -123,7 +123,14 @@ enum SceneState: String, CaseIterable {
     var outputs = Dictionary(uniqueKeysWithValues: Output.samples.map { ($0.id, OutputState()) })
     var session: AudioSession?
     var live = AudioSession.State()
-    var levels = [MeterReading(), MeterReading()]
+    var levels = [MeterReading(), MeterReading()] {
+        didSet {
+            if levels[0].maximum != maxima[0] || levels[1].maximum != maxima[1] {
+                maxima = levels.map(\.maximum)
+            }
+        }
+    }
+    private(set) var maxima = [-Double.infinity, -Double.infinity]
     private(set) var spectrum = [Float]()
     private(set) var spectrumLayers = [[Float]]()
     @ObservationIgnored private var recentSpectra = [[Float]]()
@@ -171,7 +178,7 @@ enum SceneState: String, CaseIterable {
     }
 
     var mutedByFailure: Bool {
-        !isAutoBypass && failedEffect?.isBypassed == false
+        !isChainBypassed && !isAutoBypass && failedEffect?.isBypassed == false
     }
 
     var hostIssue: String?
@@ -203,9 +210,17 @@ enum SceneState: String, CaseIterable {
 
     /** Send the active chain only after macOS confirms the output format. */
     func syncChain(retry: Bool = false) {
-        guard let selected = live.selected, !hostFailed else { return }
-        host?.update(effects, rate: Int(selected.rate.rounded()), device: selected.object, automatic: isAutoBypass,
-                     bypass: isChainBypassed ? globalBypassMode : nil, retry: retry)
+        guard !hostFailed else { return }
+        host?.update(effects, rate: live.selected.map { Int($0.rate.rounded()) },
+                     device: live.selected?.object, automatic: isAutoBypass,
+                     bypass: isChainBypassed ? globalBypassMode : nil, audioEnabled: runsEffects, retry: retry)
+    }
+
+    var runsEffectsWithoutCapture = false
+    var runsEffects: Bool { session == nil || live.isOn || runsEffectsWithoutCapture }
+
+    func canOpenEditor(_ effect: Effect) -> Bool {
+        runsEffects && !isChainBypassed && !effect.isBypassed && !unavailable.contains(effect.id)
     }
 
     private let volumeKeys = VolumeKeys()
@@ -421,7 +436,10 @@ enum SceneState: String, CaseIterable {
         syncVolumeKeys()
         followsSystem = state.fixed == nil
         output = state.selected?.output ?? state.fixed ?? .unavailable
-        guard let selected = state.selected else { return }
+        guard let selected = state.selected else {
+            syncChain()
+            return
+        }
         var values = device
         values.rate = Int(selected.rate.rounded())
         values.buffer = Int(selected.buffer)

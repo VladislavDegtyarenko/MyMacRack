@@ -1,4 +1,5 @@
 #pragma once
+#include <mach/mach.h>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -43,6 +44,17 @@ struct Transport {
     std::atomic<uint64_t> misses{0};
     std::atomic<uint32_t> approvedOutput{0};
 
+    // Port names are task-local. Only the producer uses this name.
+    semaphore_t producerSignal = MACH_PORT_NULL;
+
+    /** Publish the complete block before waking the helper. */
+    void publishInput() {
+        input.publish();
+        if (producerSignal != MACH_PORT_NULL) {
+            semaphore_signal(producerSignal);
+        }
+    }
+
     /** Submit this block and consume only the reply due on this exact device deadline. */
     bool exchange(float *samples, unsigned frames, double rate, uint64_t number) {
         auto current = route.load();
@@ -54,7 +66,7 @@ struct Transport {
                 request->frames = frames;
                 request->rate = rate;
                 memcpy(request->samples, samples, bytes);
-                input.publish();
+                publishInput();
             }
         }
 

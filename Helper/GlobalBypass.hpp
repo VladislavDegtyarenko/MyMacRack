@@ -27,16 +27,26 @@ public:
 
         const bool IS_WARMING = IS_ACTIVE && warmup > 0;
         direct = mix.isDry() && (mode == BypassMode::undelayed || (direct && IS_WARMING));
-        if (!NEEDS_RENDER) {
-            warmup = mix.latency();
-        } else if (IS_WARMING) {
+        if (IS_WARMING) {
             warmup -= std::min(warmup, frames);
         }
 
         mix.target = IS_ACTIVE && !IS_WARMING ? 1 : 0;
         mix.blend(input, processed, frames);
+        if (!IS_ACTIVE && mix.isDry()) {
+            warmup = mix.latency();
+        }
+
         return true;
     }
 
     bool usesUndelayedInput() const { return direct; }
+    bool isDry() const { return mix.isDry(); }
+
+    /** Finish a fade when the route has stopped sending audio. */
+    void settleWithoutInput(BypassMode mode) {
+        mix.settleDry();
+        warmup = mix.latency();
+        direct = mode == BypassMode::undelayed;
+    }
 };

@@ -80,10 +80,16 @@ struct Clap : Processor {
         [](const clap_host_t *) {}, [](const clap_host_t *) {},
         [](const clap_host_t *h) { static_cast<Clap *>(h->host_data)->needsCallback.store(true); }};
 
-    ~Clap() override {
+    void releaseEditor() override {
         if (view) {
             gui->destroy(plugin);
+            view = nil;
+            requestedSize.store(0);
         }
+    }
+
+    ~Clap() override {
+        releaseEditor();
 
         if (started) {
             plugin->stop_processing(plugin);

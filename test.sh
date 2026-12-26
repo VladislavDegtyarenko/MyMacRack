@@ -10,6 +10,9 @@ for name in TransportTests MixTests; do
     clang++ -std=c++20 -Wall -Wextra -O2 "Tests/$name.cpp" -o "build/$name"
     "build/$name"
 done
+clang++ -std=c++20 -Wall -Wextra -O2 -fobjc-arc Tests/BypassTests.mm \
+    Helper/{EditorWindow,ParameterEditor}.mm -framework Cocoa -o build/BypassTests
+build/BypassTests
 clang++ -std=c++20 -O2 -c "$AUDIO/Transport.cpp" -o build/TestTransport.o
 for name in RackTests AudioTests; do
     swiftc -module-cache-path build/Modules -import-objc-header "$AUDIO/Bridge.h" \

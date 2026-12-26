@@ -195,12 +195,19 @@ struct VST : Processor {
     bool separate = false, active = false;
     IConnectionPoint *a = nullptr, *b = nullptr;
 
-    ~VST() override {
+    void releaseEditor() override {
         if (plugView) {
             plugView->setFrame(nullptr);
             plugView->removed();
             plugView->release();
+            plugView = nullptr;
+            frame.container = nil;
+            view = nil;
         }
+    }
+
+    ~VST() override {
+        releaseEditor();
         if (active) {
             processor->setProcessing(false);
             component->setActive(false);
