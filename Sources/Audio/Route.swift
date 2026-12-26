@@ -109,9 +109,9 @@ final class Route {
         }
     }
 
-    /** Keep the direct signal muted while waiting for an application to open this output. */
+    /** Keep the direct signal muted while waiting for another application to start playback. */
     @discardableResult func connect(_ device: AudioDevice, gain: Float = 1) throws -> Bool {
-        if !Self.shouldPlay(activeID: activeID, device: device, hasClient: Devices.hasOtherOutput(on: device.object)) {
+        if !Self.shouldPlay(activeID: activeID, device: device, hasClient: Devices.hasOtherOutput()) {
             try park()
             return false
         }

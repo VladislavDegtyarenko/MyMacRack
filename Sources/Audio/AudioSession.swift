@@ -298,8 +298,7 @@ final class AudioSession {
         let now = ProcessInfo.processInfo.systemUptime
         nextRefresh = now + 0.5
         state.devices = Devices.list()
-        let currentID = Devices.current
-        let action = selection.resolve(state.devices, current: currentID, now: now)
+        let action = selection.resolve(state.devices, current: Devices.current, now: now)
         state.fixed = selection.fixed
         state.waiting = true
         let previousOutput = state.selected
@@ -313,7 +312,7 @@ final class AudioSession {
             case .restore(let device):
                 // Changing the default alone can pull idle headphones away from a phone.
                 if device.isBluetooth, restoreDeadline == nil,
-                   !Devices.hasOtherOutput(on: device.object, or: currentID) {
+                   !Devices.hasOtherOutput() {
                     if state.isOn {
                         try route.park()
                     }
@@ -413,7 +412,7 @@ final class AudioSession {
     private func tick() {
         guard !isSleeping else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        let resumePlayback = route.isParked && Devices.hasOtherOutput(on: Devices.current, or: state.selected?.object)
+        let resumePlayback = route.isParked && Devices.hasOtherOutput()
         if now >= nextRefresh || resumePlayback {
             refresh()
         }
@@ -443,11 +442,11 @@ final class AudioSession {
             return
         }
 
-        if let device = state.selected {
+        if state.selected != nil {
             if levels.inputActivity != lastInputActivity {
                 lastInputActivity = levels.inputActivity
                 inputActiveAt = now
-            } else if now - inputActiveAt >= idleSeconds, !Devices.hasOtherOutput(on: device.object) {
+            } else if now - inputActiveAt >= idleSeconds, !Devices.hasOtherOutput() {
                 do {
                     try route.park()
                     onLevels?(nil)
