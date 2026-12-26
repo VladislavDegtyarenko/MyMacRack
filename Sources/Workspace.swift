@@ -17,9 +17,12 @@ struct Workspace: Codable, Equatable {
     var rms: Double
     var alwaysDarkAnalyzers: Bool?
     var spectrumFirst: Bool?
+    var spectrumHeight: Int?
+    var meterHeight: Int?
     var showMeter: Bool?
     var spectrumSize: Int?
     var showSpectrum: Bool?
+    var spectrumTrail: Bool?
     var spectrumFPS: Int?
     var editorPositions: [UUID: CGPoint]?
 
@@ -52,9 +55,12 @@ struct Workspace: Codable, Equatable {
         rms = rack.rmsMilliseconds
         alwaysDarkAnalyzers = rack.alwaysDarkAnalyzers
         spectrumFirst = rack.spectrumFirst
+        spectrumHeight = rack.spectrumHeight
+        meterHeight = rack.meterHeight
         showMeter = rack.showMeter
         spectrumSize = rack.spectrumSize
         showSpectrum = rack.showSpectrum
+        spectrumTrail = rack.spectrumTrail
         spectrumFPS = rack.analyzerFPS
     }
 }

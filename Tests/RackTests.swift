@@ -25,10 +25,13 @@ import Foundation
         rack.holdEnabled = false
         rack.holdSeconds = 4.5
         rack.showSpectrum = false
+        rack.spectrumTrail = true
         rack.analyzerFPS = 120
         rack.alwaysDarkAnalyzers = false
         rack.spectrumSize = 4096
         rack.spectrumFirst = true
+        rack.spectrumHeight = 137
+        rack.meterHeight = 53
         rack.showMeter = false
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
@@ -40,21 +43,34 @@ import Foundation
         let loaded = try WorkspaceStore(url: file).load()
         precondition(loaded == final)
         precondition(loaded?.spectrumFirst == true)
+        precondition(loaded?.spectrumHeight == 137 && loaded?.meterHeight == 53)
         precondition(loaded?.alwaysDarkAnalyzers == false)
         precondition(loaded?.showSpectrum == false && loaded?.spectrumFPS == 120)
+        precondition(loaded?.spectrumTrail == true)
         precondition(loaded?.spectrumSize == 4096 && loaded?.showMeter == false)
         precondition(loaded?.globalBypassMode == .undelayed)
         var legacy = final
         legacy.globalBypassMode = nil
         legacy.alwaysDarkAnalyzers = nil
         legacy.showSpectrum = nil
+        legacy.spectrumTrail = nil
         legacy.spectrumFPS = nil
         legacy.spectrumSize = nil
         legacy.spectrumFirst = nil
+        legacy.spectrumHeight = nil
+        legacy.meterHeight = nil
         legacy.showMeter = nil
         let legacyData = try PropertyListEncoder().encode(legacy)
         let legacyWorkspace = try PropertyListDecoder().decode(Workspace.self, from: legacyData)
         precondition(legacyWorkspace.spectrumFirst == nil)
+        precondition(AnalyzerHeight.spectrum.clamped(legacyWorkspace.spectrumHeight) == 106)
+        precondition(AnalyzerHeight.meter.clamped(legacyWorkspace.meterHeight) == 48)
+        for sizes in [AnalyzerHeight.spectrum, .meter] {
+            precondition(sizes.clamped(Int.min) == sizes.compact)
+            precondition(sizes.clamped(Int.max) == sizes.extraLarge)
+            precondition(sizes.clamped(sizes.normal + 1) == sizes.normal + 1)
+        }
+        precondition(legacyWorkspace.spectrumTrail == nil && !Rack().spectrumTrail)
         precondition(legacyWorkspace.showSpectrum == nil && legacyWorkspace.alwaysDarkAnalyzers == nil)
         precondition(legacyWorkspace.globalBypassMode == nil && Rack().globalBypassMode == .dry)
         precondition(store.saveBeforeUpdate(final))
@@ -105,7 +121,48 @@ import Foundation
         print("PASS plug-in grouping, legacy metadata and stable format-specific favorite identities")
     }
 
+    /** Check the age of all six layers at every supported refresh rate. */
+    static func checkTrail() {
+        let rack = Rack()
+        rack.updateSpectrum([-24, -12])
+        rack.updateSpectrum([-36, -8])
+        precondition(rack.spectrumLayers.isEmpty)
+
+        for fps in SpectrumAnalyzer.FRAME_RATES {
+            rack.analyzerFPS = fps
+            precondition(rack.spectrumLayers.isEmpty)
+            rack.spectrumTrail = true
+            for frame in 0...(2 * fps) {
+                rack.updateSpectrum([-Float(frame) / Float(fps), -8])
+            }
+            precondition(rack.spectrum == [-2, -8] && rack.spectrumLayers.count == 6)
+            for (index, layer) in rack.spectrumLayers.enumerated() {
+                let age = layer[0] + 2
+                precondition(abs(age - 0.19 * Float(index + 1)) <= 0.501 / Float(fps))
+            }
+        }
+
+        rack.spectrumTrail = false
+        precondition(rack.spectrumLayers.isEmpty && rack.spectrum == [-2, -8])
+        rack.spectrumTrail = true
+        rack.updateSpectrum([-56, -48])
+        precondition(rack.spectrumLayers.isEmpty)
+        rack.analyzerFPS = 5
+        rack.updateSpectrum([-32, -40])
+        rack.updateSpectrum([-42, -20])
+        precondition(rack.spectrumLayers == [[-32, -40]])
+        rack.updateSpectrum([SpectrumAnalyzer.FLOOR_DB, SpectrumAnalyzer.FLOOR_DB])
+        precondition(rack.spectrumLayers.isEmpty)
+        rack.updateSpectrum([-18, -10])
+        rack.updateSpectrum([-24, -20])
+        precondition(rack.spectrumLayers == [[-18, -10]])
+        rack.showSpectrum = false
+        precondition(rack.spectrumLayers.isEmpty && rack.spectrum.isEmpty)
+        print("PASS six spectrum layers retain their timing at all frame rates and clear when hidden")
+    }
+
     static func main() throws {
+        checkTrail()
         try checkPersistence()
         try checkPluginGrouping()
         let testRack = Rack()

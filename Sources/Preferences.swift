@@ -25,6 +25,10 @@ struct Preferences: View {
                 .pickerStyle(.menu)
                 .disabled(!rack.showSpectrum || !rack.showMeter)
                 Toggle("Show Output Spectrum", isOn: $rack.showSpectrum)
+                AnalyzerHeightPicker(sizes: .spectrum, height: $rack.spectrumHeight)
+                    .disabled(!rack.showSpectrum)
+                Toggle("Spectrum Trail", isOn: $rack.spectrumTrail)
+                    .disabled(!rack.showSpectrum)
                 Picker("FFT size", selection: $rack.spectrumSize) {
                     ForEach(SpectrumAnalyzer.FFT_SIZES, id: \.self) { size in
                         Text(String(size)).tag(size)
@@ -33,12 +37,16 @@ struct Preferences: View {
                 .pickerStyle(.menu)
                 .disabled(!rack.showSpectrum)
                 Toggle("Show dB Meter", isOn: $rack.showMeter)
+                AnalyzerHeightPicker(sizes: .meter, height: $rack.meterHeight)
+                    .disabled(!rack.showMeter)
                 numberField("RMS window", text: $rms, unit: "ms", value: $rack.rmsMilliseconds)
                     .disabled(!rack.showMeter)
                 Toggle("Peak Hold", isOn: $rack.holdEnabled)
                     .disabled(!rack.showMeter)
                 numberField("Hold time", text: $hold, unit: "sec", value: $rack.holdSeconds)
                     .disabled(!rack.showMeter || !rack.holdEnabled)
+                Text("Drag the bottom edge of either analyzer in the panel for a custom height. Double-click the edge to reset it.")
+                    .font(.callout).foregroundStyle(.secondary)
                 if !valid(rms, unit: "ms") || !valid(hold, unit: "sec") {
                     Text("Enter a positive number. RMS supports up to 5,000 ms.")
                         .font(.caption).foregroundStyle(.orange)

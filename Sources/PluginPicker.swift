@@ -4,6 +4,7 @@ struct PluginPicker: View {
     @Bindable var rack: Rack
     let openEditor: (Effect) -> Void
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var visible = false
     @State private var hovering = false
     @State private var search = ""
@@ -72,7 +73,7 @@ struct PluginPicker: View {
                     Label("Add Effect", systemImage: "plus").fontWeight(.semibold)
                         .foregroundStyle(accent)
                         .frame(maxWidth: .infinity).frame(height: Layout.addHeight)
-                        .overlay(alignment: .top) { Rectangle().fill(.primary.opacity(0.1)).frame(height: 1).padding(.horizontal, 12) }
+                        .overlay(alignment: .top) { Color.primary.opacity(0.1).frame(height: 1) }
                 }
             }
             .background(accent.opacity(hovering ? 0.09 : 0))
@@ -213,6 +214,8 @@ struct PluginPicker: View {
 
     private func choose(_ plugin: Plugin) {
         visible = false
-        rack.add(plugin, openEditor: openEditor)
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.2)) {
+            rack.add(plugin, openEditor: openEditor)
+        }
     }
 }

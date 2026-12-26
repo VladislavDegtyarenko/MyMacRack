@@ -25,6 +25,11 @@ import SwiftUI
         rack.theme = .black
         rack.isAnimating = false
         rack.isPinned = true
+        rack.spectrumFirst = true
+        rack.spectrumTrail = true
+        for frame in -rack.analyzerFPS * 2...0 {
+            rack.updateSpectrum(SpectrumTrace.demo(phase: Double(frame) / Double(rack.analyzerFPS)))
+        }
         let light = Rack()
         light.theme = .light
         light.alwaysDarkAnalyzers = false
@@ -38,6 +43,7 @@ import SwiftUI
         .padding(32)
         .background(Color(red: 0.81, green: 0.84, blue: 0.86))
         render(pair, to: folder.appendingPathComponent("MyMacRack.png"))
+        rack.spectrumTrail = false
         for theme in Theme.allCases {
             rack.theme = theme
             let name = theme.rawValue

@@ -22,7 +22,7 @@ enum PluginGrouping: String, CaseIterable {
             switch self {
             case .none: return fallback
             case .vendor: return vendor.isEmpty ? fallback : vendor
-            case .effectType: return plugin.categories?.lazy.compactMap(Self.categoryName(for:)).first ?? fallback
+            case .effectType: return plugin.effectType ?? fallback
             }
         }
         return groups.map { Section(title: $0.key, plugins: $0.value) }.sorted {
@@ -31,7 +31,7 @@ enum PluginGrouping: String, CaseIterable {
     }
 
     /** Normalize format-specific tags and skip generic markers such as VST3's Fx. */
-    private static func categoryName(for tag: String) -> String? {
+    fileprivate static func categoryName(for tag: String) -> String? {
         switch tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "eq", "equalizer": "EQ"
         case "dynamics", "compressor", "expander", "gate", "limiter", "de-esser", "transient-shaper": "Dynamics"
@@ -59,6 +59,12 @@ enum PluginGrouping: String, CaseIterable {
         case "surround": "Surround"
         default: nil
         }
+    }
+}
+
+extension Plugin {
+    var effectType: String? {
+        categories?.lazy.compactMap(PluginGrouping.categoryName(for:)).first
     }
 }
 
