@@ -62,7 +62,7 @@ struct EffectIcon: View, Equatable {
                                   control2: CGPoint(x: x + 9, y: 17))
                 default: return
                 }
-                context.stroke(line, with: .color(color.opacity(1 - 0.17 * i)),
+                context.stroke(line, with: .color(color.opacity(1 - 0.17 * Double(index))),
                                style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
             }
         }
