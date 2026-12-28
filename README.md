@@ -48,6 +48,8 @@ Local builds only show these controls when both `SPARKLE_PUBLIC_KEY` and `SPARKL
 6. Drag the **Dry/Wet** knob or its percentage up for more processed signal or down for more original signal. Hold **Command (⌘)** while dragging for four times finer control. You can press or release Command at any point in the drag.
 7. Save a named preset to reuse a copy of the chain. Loading the preset and editing the copy leaves the saved preset intact.
 
+If you deny system audio access, click **Open System Settings** in the panel. In **Privacy & Security → Screen & System Audio Recording**, enable MyMacRack under **System Audio Recording Only**. Screen recording access is unnecessary. Return to the app and click **Try Again** or the power button. If macOS asks you to reopen MyMacRack, do so before enabling processing.
+
 If a fixed output disconnects, playback stays muted until it returns or you select another output. For devices without hardware volume control, software attenuation works while processing is active. Volume keys on those devices require Accessibility permission. **Lower the hardware level before stopping processing**, since direct playback removes software attenuation.
 
 At startup, after wake and when the output changes, MyMacRack waits for another Mac app to start playback on any output before it starts playback. On the first playback after sleep, MyMacRack creates a new system audio capture. The wait also applies to the built-in speakers, so waking the Mac alone should leave AirPods with your phone. If you fixed the output to Bluetooth headphones, automatic restoration waits for Mac audio activity. You can still select the headphones manually at any time.

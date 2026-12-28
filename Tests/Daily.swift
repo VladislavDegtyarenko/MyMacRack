@@ -39,6 +39,19 @@ extension MyMacRack {
             precondition(saved?.editorPositions?.count == 3)
             precondition(rack.effects.allSatisfy { saved?.editorPositions?[$0.id] == nil })
             print("PASS hidden panel, autosave, independent editor positions and Device copy")
+            let savedCallback = chain.onSnapshot
+            var snapshots = 0
+            chain.onSnapshot = {
+                snapshots += 1
+                savedCallback?()
+            }
+            rack.isPinned.toggle()
+            // Cover the former three-second polling interval with a loaded, unchanged chain.
+            try? await Task.sleep(for: .seconds(3.5))
+            let updated = try! WorkspaceStore(url: URL(fileURLWithPath: CommandLine.arguments[1])).load()
+            precondition(updated?.pinned == rack.isPinned && snapshots == 0)
+            chain.onSnapshot = savedCallback
+            print("PASS panel changes persist without polling unchanged plug-ins")
             rack.effects[0].isBypassed = true
         } else {
             precondition(!rack.device.isGlobal && rack.effects.count == 3 && rack.effects[0].isBypassed)

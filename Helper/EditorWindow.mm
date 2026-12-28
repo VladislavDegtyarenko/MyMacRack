@@ -83,6 +83,7 @@
 - (void)windowWillClose:(NSNotification *)notification {
     if (_shown) {
         _shown = NO;
+        notifyHelper(SERVICE_CHAIN | SETTINGS_CHANGED);
         if (_processor) {
             _processor->hideEditor();
         }
@@ -130,6 +131,10 @@
     NSRect content = [self contentRectForFrameRect:NSMakeRect(0, 0, proposed.width, proposed.height)];
     content.size = _processor->adjustSize(content.size);
     return [self frameRectForContentRect:content].size;
+}
+
+- (void)windowDidMove:(NSNotification *)notification {
+    notifyHelper(SETTINGS_CHANGED);
 }
 
 /** Feed native window drags back to the plug-in, without recursively resizing the window. */

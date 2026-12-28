@@ -51,11 +51,34 @@ int main(int argc, char **argv) {
 
         auto chain = new Chain(static_cast<mymacrack::Transport *>(mapping), signal);
         __block NSString *failure = nil;
-        [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *) {
-            if (NSString *issue = chain->idle()) {
+        __block bool dirty = false;
+        helperEvents = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_OR, 0, 0, dispatch_get_main_queue());
+        dispatch_source_set_event_handler(helperEvents, ^{
+            const auto FLAGS = dispatch_source_get_data(helperEvents);
+            if ((FLAGS & SETTINGS_CHANGED) && !dirty) {
+                dirty = true;
+                sendMessage(@{@"dirty":@YES});
+            }
+
+            if (!(FLAGS & (SERVICE_CHAIN | LATENCY_CHANGED))) {
+                return;
+            }
+
+            if (NSString *issue = chain->idle(FLAGS & LATENCY_CHANGED)) {
                 failure = issue;
                 sendMessage(@{@"error":issue});
             }
+        });
+        dispatch_activate(helperEvents);
+        // Some native editors apply presets without notifying their host.
+        [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp |
+            NSEventMaskKeyUp | NSEventMaskScrollWheel | NSEventMaskLeftMouseDragged handler:^NSEvent *(NSEvent *event) {
+            if (event.type == NSEventTypeLeftMouseDragged || event.type == NSEventTypeScrollWheel) {
+                notifyHelper(SETTINGS_CHANGED);
+            } else {
+                notifyHelper(SETTINGS_CHANGED | LATENCY_CHANGED);
+            }
+            return event;
         }];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             char *line = nullptr;
@@ -69,6 +92,7 @@ int main(int argc, char **argv) {
                     }
                     dispatch_sync(dispatch_get_main_queue(), ^{
                         if (command[@"snapshot"]) {
+                            dirty = false;
                             NSMutableDictionary *positions = [NSMutableDictionary dictionary];
                             NSMutableArray *deferred = [NSMutableArray array];
                             NSDictionary *states = chain->snapshot(positions, deferred);
@@ -88,6 +112,7 @@ int main(int argc, char **argv) {
             }
             free(line);
             dispatch_async(dispatch_get_main_queue(), ^{
+                dispatch_source_cancel(helperEvents);
                 delete chain;
                 mach_port_deallocate(mach_task_self(), signal);
                 [NSApp terminate:nil];

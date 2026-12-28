@@ -30,7 +30,7 @@ int main(int argc, char **argv) {
         char answer[2048];
         do {
             assert(fgets(answer, sizeof(answer), reply));
-        } while (strncmp(answer, "MYMACRACK ", sizeof("MYMACRACK ") - 1));
+        } while (strncmp(answer, "MYMACRACK ", sizeof("MYMACRACK ") - 1) || strstr(answer, "\"dirty\":true"));
         puts(answer);
         assert(strstr(answer, expected));
     };

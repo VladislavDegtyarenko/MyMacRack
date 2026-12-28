@@ -39,20 +39,40 @@ extension Devices {
             throw AudioFailure(message: "Output changed. Select the format again.")
         }
 
+        let key = rate ? kAudioDevicePropertyNominalSampleRate : kAudioDevicePropertyBufferFrameSize
+        var address = AudioObjectPropertyAddress(mSelector: key, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
+        let changed = DispatchSemaphore(value: 0)
+        // The session queue waits here, so deliver the notification on a separate queue.
+        let queue = DispatchQueue.global(qos: .userInitiated)
+        let listener: AudioObjectPropertyListenerBlock = { _, _ in changed.signal() }
+        let subscribed = AudioObjectAddPropertyListenerBlock(device.object, &address, queue, listener) == noErr
+        defer {
+            if subscribed {
+                AudioObjectRemovePropertyListenerBlock(device.object, &address, queue, listener)
+            }
+        }
+
         if rate {
             try write(device.object, kAudioDevicePropertyNominalSampleRate, Double(value))
         } else {
             try write(device.object, kAudioDevicePropertyBufferFrameSize, UInt32(value))
         }
 
-        for _ in 0..<40 {
-            Thread.sleep(forTimeInterval: 0.025)
+        let deadline = DispatchTime.now() + 1
+        var timedOut = false
+        repeat {
             let actual = rate ? read(device.object, kAudioDevicePropertyNominalSampleRate, 0.0).map { Int($0) }
                               : read(device.object, kAudioDevicePropertyBufferFrameSize, UInt32(0)).map { Int($0) }
             if actual == value {
                 return
             }
-        }
+            if timedOut || DispatchTime.now() >= deadline {
+                break
+            }
+
+            timedOut = changed.wait(timeout: deadline) == .timedOut
+        } while true
+
         throw AudioFailure(message: "The device did not accept the requested format.")
     }
 }

@@ -108,18 +108,9 @@ enum Devices {
         read(system, kAudioHardwarePropertyDefaultOutputDevice, UInt32(0)) ?? 0
     }
 
-    /** The global tap also mutes apps that route audio to a non-default device. */
-    static func hasOtherOutput() -> Bool {
-        objects(system, kAudioHardwarePropertyProcessObjectList).contains { process in
-            guard read(process, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1,
-                  let pid = read(process, kAudioProcessPropertyPID, pid_t(0)) else { return false }
-            return pid != getpid()
-        }
-    }
-
     /** Excludes input-only hardware and the private tap device. */
-    static func list() -> [AudioDevice] {
-        objects(system, kAudioHardwarePropertyDevices).compactMap { id in
+    static func list(_ ids: [AudioObjectID] = objects(system, kAudioHardwarePropertyDevices)) -> [AudioDevice] {
+        ids.compactMap { id in
             guard read(id, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) == 1,
                   !objects(id, kAudioDevicePropertyStreams, scope: outputScope).isEmpty,
                   let uid = string(id, kAudioDevicePropertyDeviceUID),

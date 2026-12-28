@@ -6,7 +6,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let updates = Updates()
     private let chain = ChainHost()
     private var store: WorkspaceStore?
-    private var autosave: Timer?
+    private var snapshotPending = false
     private let panel = PanelWindow(contentRect: .zero, styleMask: [.borderless, .fullSizeContentView],
                                     backing: .buffered, defer: false)
     private var item: NSStatusItem!
@@ -84,12 +84,8 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return self.store?.saveBeforeUpdate(Workspace(self.rack)) == true
             }
             chain.onSnapshot = { [weak self] in self?.save() }
-            autosave = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-                Task { @MainActor in
-                    self?.save()
-                    self?.chain.capture(wait: false)
-                }
-            }
+            chain.onSettingsChanged = { [weak self] in self?.scheduleSnapshot() }
+            observeWorkspace()
         }
         if CommandLine.arguments.contains("--check-plugins") {
             Task { await checkPlugins() }
@@ -149,6 +145,28 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         #endif
     }
 
+    /** Observation fires once. Save the latest edits together and arm the next observation. */
+    private func observeWorkspace() {
+        withObservationTracking {
+            save()
+        } onChange: { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                self?.observeWorkspace()
+            }
+        }
+    }
+
+    /** Limit expensive plug-in serialization during drags, even with multiple editors open. */
+    private func scheduleSnapshot() {
+        guard !snapshotPending else { return }
+        snapshotPending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            self.snapshotPending = false
+            self.chain.capture(wait: false)
+        }
+    }
+
     /** Save UI settings even if the helper has stopped responding. */
     private func save(wait: Bool = false) {
         store?.save(Workspace(rack), wait: wait) { [weak self] in
@@ -167,7 +185,6 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         appIcon?.stop()
-        autosave?.invalidate()
         rack.session?.close()
         if store != nil {
             chain.capture()
@@ -287,7 +304,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for _ in 0..<90 {
             try? await Task.sleep(for: .seconds(1))
             print("MyMacRack", rack.output.rawValue, rack.live.isOn, rack.live.waiting,
-                  rack.live.issue ?? rack.hostIssue ?? "OK", rack.levels.map { $0.peak })
+                  rack.live.captureDenied ? "System audio access denied" : rack.live.issue ?? rack.hostIssue ?? "OK", rack.levels.map { $0.peak })
             fflush(stdout)
             if rack.live.isOn {
                 activeSeconds += 1
@@ -303,7 +320,7 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 notifications.post(name: NSWorkspace.didWakeNotification, object: nil)
             }
 
-            if rack.live.issue != nil || activeSeconds >= 18 {
+            if rack.live.captureDenied || rack.live.issue != nil || activeSeconds >= 18 {
                 break
             }
         }
@@ -368,6 +385,10 @@ final class MyMacRack: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func applicationActivated(_ notification: Notification) {
         let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
         dismissIfExternal(app?.processIdentifier)
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        rack.session?.checkCaptureAccess()
     }
 
     func applicationDidResignActive(_ notification: Notification) {

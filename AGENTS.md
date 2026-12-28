@@ -32,7 +32,7 @@ Resolve unlinked Swift, C and C++ paths under `Sources/`. Resolve `Helper/` path
 | App lifecycle and panel | `MyMacRack.swift`, `PanelWindow.swift`, `PanelView.swift`, `Preferences.swift`, `Theme.swift` |
 | Effect selection and editing | `PluginCatalog.swift`, `PluginPicker.swift`, `EffectList.swift`, `EffectRow.swift`, `RowDrag.swift` |
 | Chain state and persistence | `Rack.swift`, `Workspace.swift`, `Snapshot.swift` |
-| Capture, device changes and playback | `EngineControl.swift`, `Audio/AudioSession.swift`, `Audio/SystemTap.swift`, `Audio/Route.swift`, `Audio/Playback.swift` |
+| Capture, device changes and playback | `EngineControl.swift`, `Audio/AudioSession.swift`, `Audio/DeviceEvents.swift`, `Audio/OutputActivity.swift`, `Audio/CaptureAccess.swift`, `AudioNotice.swift`, `Audio/SystemTap.swift`, `Audio/Route.swift`, `Audio/Playback.swift` |
 | Audio transfer and helper lifecycle | `ChainHost.swift`, `Audio/Bridge.h`, `Audio/Bridge.cpp`, `Audio/Transport.hpp`, `Audio/Transport.cpp`, `Helper/main.mm` |
 | Plug-in processing and editors | `Helper/Chain.hpp`, `Helper/Mix.hpp`, `Helper/AudioUnit.mm`, `Helper/Vst.mm`, `Helper/Clap.mm`, `Helper/EditorWindow.mm`, `Helper/ParameterEditor.mm` |
 | Output volume and meters | `Audio/SoftwareVolume.swift`, `Audio/VolumeKeys.swift`, `Audio/VolumePosition.swift`, `Audio/MeterReading.swift`, `Meter.swift` |

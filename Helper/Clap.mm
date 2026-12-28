@@ -60,6 +60,7 @@ struct Clap : Processor {
             [self->view setFrameSize:NSMakeSize(width, height)];
         } else {
             self->requestedSize.store((uint64_t(width) << 32) | height);
+            notifyHelper(SERVICE_CHAIN);
         }
         return true;
     }
@@ -72,13 +73,27 @@ struct Clap : Processor {
             [](const clap_host_t *) { return false; },
             [](const clap_host_t *, bool) {}
         };
+        static const clap_host_state_t stateCallbacks{[](const clap_host_t *) { notifyHelper(SETTINGS_CHANGED); }};
+        static const clap_host_latency_t latencyCallbacks{[](const clap_host_t *) { notifyHelper(LATENCY_CHANGED); }};
+        if (!strcmp(name, CLAP_EXT_STATE)) {
+            return &stateCallbacks;
+        }
+
+        if (!strcmp(name, CLAP_EXT_LATENCY)) {
+            return &latencyCallbacks;
+        }
+
         return !strcmp(name, CLAP_EXT_GUI) ? &callbacks : nullptr;
     }
 
     clap_host_t host{CLAP_VERSION, this, "MyMacRack", "MyMacRack", "", "0.7",
         extension,
-        [](const clap_host_t *) {}, [](const clap_host_t *) {},
-        [](const clap_host_t *h) { static_cast<Clap *>(h->host_data)->needsCallback.store(true); }};
+        [](const clap_host_t *) { notifyHelper(LATENCY_CHANGED | SETTINGS_CHANGED); }, [](const clap_host_t *) {},
+        [](const clap_host_t *h) {
+            if (!static_cast<Clap *>(h->host_data)->needsCallback.exchange(true)) {
+                notifyHelper(SERVICE_CHAIN);
+            }
+        }};
 
     void releaseEditor() override {
         if (view) {

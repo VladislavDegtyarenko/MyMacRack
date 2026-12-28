@@ -130,13 +130,16 @@ int main() {
         renderBlocks(*link, 0.25);
         assert(instances == 1 && restores == 4);
 
+        auto parked = dispatch_semaphore_create(0);
+        auto events = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_OR, 0, 0, dispatch_get_global_queue(0, 0));
+        dispatch_source_set_event_handler(events, ^{
+            dispatch_semaphore_signal(parked);
+        });
+        dispatch_activate(events);
+        helperEvents = events;
         configure(false, 1, true, 3);
-        const auto DEADLINE = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        while (instances && std::chrono::steady_clock::now() < DEADLINE) {
-            assert(!chain.idle());
-            usleep(1000);
-        }
-
+        assert(!dispatch_semaphore_wait(parked, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)));
+        assert(!chain.idle());
         assert(instances == 0);
         nextLatency = 2 * LATENCY;
         configure(false, 0, true, 3);

@@ -14,10 +14,19 @@ final class AudioSession {
         var isOn = false
         var waiting = false
         var issue: String?
+        private(set) var captureDenied = false
+
+        mutating func applyCaptureAccess(_ access: CaptureAccess) {
+            captureDenied = access == .denied
+            if captureDenied {
+                isOn = false
+            }
+        }
     }
 
     private let queue = DispatchQueue(label: "local.mymacrack.audio")
     private let route = Route()
+    private lazy var activity = OutputActivity(queue: queue)
 
     private let hasTransport: Bool
 
@@ -31,7 +40,11 @@ final class AudioSession {
     private var state = State()
     private var selection = Selection()
     private var previousState: State?
+    private var nextActivityRetry = 0.0
     private var nextRefresh = 0.0
+    private lazy var deviceEvents = DeviceEvents(queue: queue) { [weak self] in
+        self?.nextRefresh = 0
+    }
     private var lastMisses: UInt64 = 0
     private var lateSince: TimeInterval?
     private let lateWarning = "The effect chain is too slow. Increase the buffer or remove an effect."
@@ -68,6 +81,13 @@ final class AudioSession {
             }
         }
 
+        queue.async {
+            self.activity.onPlayback = { [weak self] in
+                self?.nextRefresh = 0
+            }
+            self.activity.start()
+        }
+
         let clock = DispatchSource.makeTimerSource(queue: queue)
         clock.schedule(deadline: .now(), repeating: .milliseconds(50))
         clock.setEventHandler { [weak self] in self?.tick() }
@@ -77,14 +97,16 @@ final class AudioSession {
 
     func close() {
         timer?.cancel()
-        for var address in listeners {
-            AudioObjectRemovePropertyListenerBlock(Devices.system, &address, queue, listener)
-        }
 
         let finished = DispatchSemaphore(value: 0)
         queue.async {
             self.analyzerTimer?.cancel()
             self.route.setSpectrumSize(nil)
+            for var address in self.listeners {
+                AudioObjectRemovePropertyListenerBlock(Devices.system, &address, self.queue, self.listener)
+            }
+            _ = self.deviceEvents.sync([])
+            self.activity.stop()
             self.route.stop()
             finished.signal()
         }
@@ -97,6 +119,8 @@ final class AudioSession {
         queue.async {
             guard !self.isSleeping else { return }
             self.isSleeping = true
+            _ = self.deviceEvents.sync([])
+            self.activity.stop()
             if self.state.isOn {
                 self.route.sleep()
             }
@@ -111,6 +135,7 @@ final class AudioSession {
         queue.async {
             guard self.isSleeping else { return }
             self.isSleeping = false
+            self.activity.start()
             if self.state.isOn {
                 self.selection = Selection(fixed: self.selection.fixed, restoring: true)
                 self.restoreDeadline = nil
@@ -121,10 +146,31 @@ final class AudioSession {
         }
     }
 
+    /** Recheck after returning from System Settings without restarting playback automatically. */
+    func checkCaptureAccess() {
+        queue.async {
+            guard self.state.captureDenied || self.route.capturing || self.route.isParked else { return }
+            self.updateCaptureAccess(CaptureAccess.current())
+            self.publish()
+        }
+    }
+
+    private func updateCaptureAccess(_ access: CaptureAccess) {
+        state.applyCaptureAccess(access)
+        if state.captureDenied {
+            route.stop()
+            state.issue = nil
+        }
+    }
+
     func enable(_ enabled: Bool) {
         queue.async {
             self.state.issue = nil
             self.state.isOn = enabled
+            if self.state.captureDenied {
+                self.updateCaptureAccess(CaptureAccess.current())
+            }
+
             if !enabled {
                 self.route.stop()
             }
@@ -229,11 +275,13 @@ final class AudioSession {
                 if self.state.isOn {
                     guard let updated = Devices.list().first(where: { $0.output.id == uid }),
                           Devices.current == updated.object else { throw AudioFailure(message: "Output changed.") }
-                    try self.route.connect(updated, gain: self.softwareVolume(updated)?.gain ?? 1)
+                    try self.route.connect(updated, hasClient: self.activity.hasOutput, gain: self.softwareVolume(updated)?.gain ?? 1)
                     self.resetStreamMonitors()
                 }
 
                 self.state.issue = nil
+            } catch CaptureAccess.denied {
+                self.updateCaptureAccess(.denied)
             } catch {
                 try? Devices.applyFormat(selected, rate: rate, value: previous)
                 self.state.issue = error.localizedDescription
@@ -296,9 +344,13 @@ final class AudioSession {
     private func refresh() {
         guard !isSleeping else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        nextRefresh = now + 0.5
-        state.devices = Devices.list()
-        let action = selection.resolve(state.devices, current: Devices.current, now: now)
+        let ids = Devices.objects(Devices.system, kAudioHardwarePropertyDevices)
+        let watching = deviceEvents.sync(Set(ids))
+        state.devices = Devices.list(ids)
+        let currentID = Devices.current
+        let resolved = state.devices.contains { $0.object == currentID }
+        nextRefresh = watching && listeners.count == 2 && resolved ? .infinity : now + 2
+        let action = selection.resolve(state.devices, current: currentID, now: now)
         state.fixed = selection.fixed
         state.waiting = true
         let previousOutput = state.selected
@@ -312,20 +364,20 @@ final class AudioSession {
             case .restore(let device):
                 // Changing the default alone can pull idle headphones away from a phone.
                 if device.isBluetooth, restoreDeadline == nil,
-                   !Devices.hasOtherOutput() {
+                   !activity.hasOutput {
+                    // Keep the device selectable for retry even if capture access is denied.
+                    state.selected = device
+                    state.waiting = false
                     if state.isOn {
                         try route.park()
                     }
 
-                    // The device is available even though macOS still routes to another output.
-                    state.selected = device
-                    state.waiting = false
                     break
                 }
 
                 try route.waitForOutput(muteDirect: state.isOn)
                 if let restoreDeadline {
-                    if now > restoreDeadline {
+                    if now >= restoreDeadline {
                         state.issue = "Cannot restore the selected output. Select it again to retry."
                     }
                 } else {
@@ -362,14 +414,17 @@ final class AudioSession {
                 state.selected = device
                 state.software = softwareVolume(device)
                 state.waiting = false
-                if state.isOn, try route.connect(device, gain: state.software?.gain ?? 1) {
+                if state.isOn, try route.connect(device, hasClient: activity.hasOutput, gain: state.software?.gain ?? 1) {
                     // Start the watchdog after the system permission dialog has closed.
                     resetStreamMonitors()
                 }
             }
+        } catch CaptureAccess.denied {
+            updateCaptureAccess(.denied)
         } catch {
             if route.capturing && selection.fixed != nil && (state.waiting || state.selected?.object != Devices.current) {
                 state.waiting = true
+                nextRefresh = min(nextRefresh, now + 2)
                 state.issue = "Output paused. \(error.localizedDescription)"
             } else {
                 fail(error.localizedDescription)
@@ -384,6 +439,12 @@ final class AudioSession {
 
         if state.sliderPosition == nil {
             volumePosition = nil
+        }
+
+        for deadline in [selection.decisionTime, restoreDeadline, volumePosition?.confirmationTime] {
+            if let deadline, deadline > now {
+                nextRefresh = min(nextRefresh, deadline)
+            }
         }
 
         publish()
@@ -412,8 +473,12 @@ final class AudioSession {
     private func tick() {
         guard !isSleeping else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        let resumePlayback = route.isParked && Devices.hasOtherOutput()
-        if now >= nextRefresh || resumePlayback {
+        if activity.needsRetry && now >= nextActivityRetry {
+            nextActivityRetry = now + 1
+            activity.start()
+        }
+
+        if now >= nextRefresh {
             refresh()
         }
 
@@ -446,7 +511,7 @@ final class AudioSession {
             if levels.inputActivity != lastInputActivity {
                 lastInputActivity = levels.inputActivity
                 inputActiveAt = now
-            } else if now - inputActiveAt >= idleSeconds, !Devices.hasOtherOutput() {
+            } else if now - inputActiveAt >= idleSeconds, !activity.hasOutput {
                 do {
                     try route.park()
                     onLevels?(nil)

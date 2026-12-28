@@ -6,6 +6,8 @@ struct Selection {
     private(set) var waiting = false
     private var changedAt: TimeInterval?
 
+    var decisionTime: TimeInterval? { changedAt.map { $0 + 1 } }
+
     init(fixed: Output? = nil, restoring: Bool = false) {
         waiting = restoring && fixed != nil
         self.fixed = fixed
@@ -38,12 +40,15 @@ struct Selection {
             return .restore(original)
         }
 
-        guard let selected else { return .wait }
+        guard let selected else {
+            changedAt = nil
+            return .wait
+        }
         if changedAt == nil {
             changedAt = now
         }
 
-        guard now - (changedAt ?? now) >= 1.0 else { return .wait }
+        guard let decisionTime, now >= decisionTime else { return .wait }
         changedAt = nil
         self.fixed = selected.output
         return .use(selected)
