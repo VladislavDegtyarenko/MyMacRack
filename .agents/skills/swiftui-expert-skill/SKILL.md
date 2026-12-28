@@ -59,8 +59,8 @@ Trigger when the user asks to "record a trace", "profile the app", "capture a se
        --device "<name|udid>" --attach "<AppName>" \
        --stop-file "$session/stop" --output ~/Desktop/session.trace
    ```
-   Use a fresh directory per recording. In another shell use the literal path printed by the recorder. Remove the stop file and empty directory after finalisation. For interactive sessions, just tell the user to press Ctrl+C when done.
-4. **Signal stop** — when the user says they've finished exercising the app, `touch "$session/stop"`. The script cleanly SIGINTs xctrace and waits up to 60s for finalisation.
+   Use a fresh directory per recording. Remove the stop file and empty directory after finalisation. For interactive sessions, just tell the user to press Ctrl+C when done.
+4. **Signal stop** — when the user finishes, run the exact `touch` command printed by the recorder in a second shell. The script cleanly SIGINTs xctrace and waits up to 60s for finalisation.
 5. **Analyse** the resulting trace (flow into the "Trace-driven improvement" workflow below).
 
 ### Trace-driven improvement (Instruments `.trace` provided)

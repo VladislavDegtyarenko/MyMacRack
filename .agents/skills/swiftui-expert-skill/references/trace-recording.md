@@ -69,8 +69,7 @@ python3 "${SKILL_DIR}/scripts/record_trace.py" \
 
 # ...user does their thing...
 
-# In another shell, substitute the actual path printed by the recorder.
-touch "$session/stop"
+# In another shell, run the exact touch command printed by the recorder.
 ```
 
 Use a fresh directory per recording. An existing stop file prevents recording. After finalisation remove the stop file and its empty directory.
