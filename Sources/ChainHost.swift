@@ -37,6 +37,9 @@ final class ChainHost {
     private var received = 0
     private var capturedIDs = Set<String>()
     private var snapshotRevision: UInt64 = 0
+    var onSettingsChanged: (() -> Void)?
+    private var capturePending = false
+    private var retriedMissingState = false
     var onSnapshot: (() -> Void)?
     var onMissingState: ((String?) -> Void)?
 
@@ -70,19 +73,32 @@ final class ChainHost {
             if self.requested == number && self.snapshotRevision == self.revision {
                 let missing = self.previous.first { !self.missing.contains($0.id) && !captured.contains($0.id.uuidString) }
                 self.onMissingState?(missing?.plugin.rawValue)
+                if missing != nil && !self.retriedMissingState {
+                    self.retriedMissingState = true
+                    self.capturePending = true
+                } else if missing == nil {
+                    self.retriedMissingState = false
+                }
             }
             self.onSnapshot?()
+            if self.capturePending {
+                self.capturePending = false
+                self.onSettingsChanged?()
+            }
         }
     }
 
-    /** Periodic saves never wait. Before retiring instances request their latest state in FIFO order. */
+    /** Background saves never wait. Before retiring instances request their latest state in FIFO order. */
     @discardableResult
     func capture(wait: Bool = true) -> Bool {
         guard !previous.isEmpty else { return true }
         guard process.isRunning else { return false }
         condition.lock()
         defer { condition.unlock() }
-        guard wait || received == requested else { return false }
+        guard wait || received == requested else {
+            capturePending = true
+            return false
+        }
         requested += 1
         snapshotRevision = revision
         send(["snapshot": requested])
@@ -170,6 +186,14 @@ final class ChainHost {
                             continue
                         }
 
+                        if reply["dirty"] as? Bool == true {
+                            DispatchQueue.main.async { [weak self] in
+                                guard let self, self.process === child else { return }
+                                self.onSettingsChanged?()
+                            }
+                            continue
+                        }
+
                         guard let error = reply["error"] as? String else { continue }
                         DispatchQueue.main.async { [weak self] in
                             guard let self, self.process === child, child.isRunning else { return }
@@ -223,6 +247,10 @@ final class ChainHost {
         }
 
         previous = effects
+        if changed && !effects.isEmpty {
+            retriedMissingState = false
+            onSettingsChanged?()
+        }
         sampleRate = rate
         let rows: [[String: Any]] = effects.map { effect in
             var row: [String: Any] = ["id": effect.id.uuidString, "plugin": effect.plugin.fields,
@@ -247,6 +275,7 @@ final class ChainHost {
         }
 
         send(command)
+        onSettingsChanged?()
     }
 
     /** Avoid blocking the panel if a plug-in is busy loading. */

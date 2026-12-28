@@ -121,11 +121,16 @@ struct Handler : HostObject<IComponentHandler, IComponentHandler_iid> {
     Changes changes;
     tresult beginEdit(ParamID) override { return kResultOk; }
     tresult endEdit(ParamID) override { return kResultOk; }
-    tresult restartComponent(int32) override { return kResultOk; }
+    tresult restartComponent(int32 flags) override {
+        notifyHelper((flags & kLatencyChanged) ? LATENCY_CHANGED | SETTINGS_CHANGED : SETTINGS_CHANGED);
+        return kResultOk;
+    }
+
     tresult performEdit(ParamID id, ParamValue value) override {
         for (auto &p : parameters) {
             if (p->id == id) {
                 p->pending.store(value);
+                notifyHelper(SETTINGS_CHANGED);
                 return kResultOk;
             }
         }

@@ -7,6 +7,15 @@
 #include <memory>
 #include <vector>
 
+// One source lives for the helper's lifetime. Merge flags without scheduling a block per event.
+enum HelperEvent : unsigned long { SERVICE_CHAIN = 1, LATENCY_CHANGED = 2, SETTINGS_CHANGED = 4 };
+inline dispatch_source_t helperEvents;
+inline void notifyHelper(unsigned long flags) {
+    if (helperEvents) {
+        dispatch_source_merge_data(helperEvents, flags);
+    }
+}
+
 using mymacrack::MAX_FRAMES;
 struct StereoBuffer {
     float left[MAX_FRAMES]{}, right[MAX_FRAMES]{};

@@ -3,9 +3,100 @@ import Foundation
 
 @main enum AudioTests {
     static func main() throws {
+        var permission = AudioSession.State()
+        permission.isOn = true
+        permission.applyCaptureAccess(.unknown)
+        precondition(permission.isOn && !permission.captureDenied)
+        permission.applyCaptureAccess(.denied)
+        precondition(!permission.isOn && permission.captureDenied)
+        permission.applyCaptureAccess(.allowed)
+        precondition(!permission.isOn && !permission.captureDenied)
+        permission.isOn = true
+        permission.applyCaptureAccess(.allowed)
+        precondition(permission.isOn && !permission.captureDenied)
+        precondition(CaptureAccess(status: 0) == .allowed)
+        precondition(CaptureAccess(status: 1) == .denied)
+        precondition(CaptureAccess(status: 2) == .unknown)
+        precondition(CaptureAccess(status: -1) == .unknown)
+        print("PASS capture denial stops processing and granting access requires explicit restart")
+
+        let watched = DeviceEvents.addresses.map(\.mSelector)
+        precondition(!watched.contains(kAudioObjectPropertySelectorWildcard))
+        precondition(!watched.contains(kAudioDevicePropertyDeviceIsRunning))
+        precondition(!watched.contains(kAudioDeviceProcessorOverload))
+        precondition(watched.contains(kAudioDevicePropertyNominalSampleRate))
+        precondition(watched.contains(kAudioDevicePropertyBufferFrameSize))
+        precondition(watched.contains(Devices.volume))
+        precondition(watched.contains(Devices.mute))
+        precondition(!watched.contains(kAudioDevicePropertyDeviceIsRunningSomewhere))
+        var switching = Selection(fixed: .speakers)
+        precondition(switching.decisionTime == nil)
+
+        var processes: Set<AudioObjectID> = [10, 11]
+        var playing: Set<AudioObjectID> = [10]
+        var callbacks = [AudioObjectID: () -> Void]()
+        var reads = 0
+        var failed = false
+        var missingOutputObserver = false
+        let activity = OutputActivity(processes: { processes }, running: { id in
+            reads += 1
+            return failed ? nil : playing.contains(id)
+        }, observe: { id, key, callback in
+            if key == kAudioProcessPropertyIsRunningOutput {
+                return missingOutputObserver ? nil : {}
+            }
+
+            precondition(key == kAudioProcessPropertyIsRunning || key == kAudioHardwarePropertyProcessObjectList)
+            callbacks[id] = callback
+            return { callbacks[id] = nil }
+        })
+        var starts = 0
+        activity.onPlayback = { starts += 1 }
+        activity.start()
+        for _ in 0..<100 {
+            precondition(activity.hasOutput)
+        }
+        precondition(reads == 2 && starts == 1)
+        playing.insert(11)
+        callbacks[11]?()
+        playing.remove(10)
+        callbacks[10]?()
+        precondition(activity.hasOutput && reads == 4 && starts == 1)
+        processes.remove(11)
+        callbacks[Devices.system]?()
+        precondition(!activity.hasOutput && callbacks[11] == nil)
+        processes.insert(12)
+        playing.insert(12)
+        callbacks[Devices.system]?()
+        precondition(activity.hasOutput && starts == 2)
+        failed = true
+        callbacks[12]?()
+        precondition(activity.hasOutput && activity.needsRetry)
+        failed = false
+        playing.remove(12)
+        activity.start()
+        precondition(!activity.hasOutput && !activity.needsRetry)
+        missingOutputObserver = true
+        processes.insert(13)
+        callbacks[Devices.system]?()
+        precondition(activity.needsRetry)
+        missingOutputObserver = false
+        playing.insert(13)
+        activity.start()
+        precondition(activity.hasOutput && !activity.needsRetry)
+        activity.stop()
+        precondition(callbacks.isEmpty && !activity.hasOutput)
+        print("PASS output activity follows client changes without repeated HAL reads")
+
         let speakers = AudioDevice(output: .speakers, object: 1, rate: 44_100, buffer: 256, volume: 0.5, isMuted: false)
         let phones = AudioDevice(output: .headphones, object: 2, rate: 48_000, buffer: 512, volume: 0.2, isMuted: false)
         let reconnected = AudioDevice(output: .headphones, object: 3, rate: 48_000, buffer: 512, volume: 0.2, isMuted: false)
+        _ = switching.resolve([speakers, phones], current: 2, now: 1)
+        precondition(switching.decisionTime == 2)
+        _ = switching.resolve([speakers, phones], current: 2, now: 2)
+        precondition(switching.decisionTime == nil)
+        print("PASS device notifications and one-shot selection deadline")
+
         var restored = Selection(fixed: phones.output, restoring: true)
         precondition(restored.resolve([speakers, phones], current: 1, now: 0) == .restore(phones))
         precondition(restored.resolve([speakers, phones], current: 2, now: 1) == .use(phones))

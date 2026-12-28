@@ -44,6 +44,7 @@ struct Slot {
         if (phase.compare_exchange_strong(expected, Phase::parked)) {
             needsWarmup = true;
             mix.settleDry();
+            notifyHelper(SERVICE_CHAIN | SETTINGS_CHANGED);
         }
     }
 
@@ -217,6 +218,7 @@ class Chain {
 
             if (result != KERN_SUCCESS && result != KERN_OPERATION_TIMED_OUT) {
                 renderFailed.store(true);
+                notifyHelper(SERVICE_CHAIN);
                 break;
             }
 
@@ -255,6 +257,7 @@ class Chain {
                     if (!bypass.process(MODE, input.channels, dry.channels, request->frames,
                                         [&] { return render(request->frames); })) {
                         renderFailed.store(true);
+                        notifyHelper(SERVICE_CHAIN);
                     }
 
                     if (MODE != BypassMode::active && bypass.isDry()) {
@@ -455,7 +458,7 @@ public:
         return @"The effect is unavailable.";
     }
 
-    NSString *idle() {
+    NSString *idle(bool checkLatency = true) {
         if (running && renderFailed.load()) {
             stop();
             return @"Plug-in processing stopped. Remove the failing effect.";
@@ -478,8 +481,7 @@ public:
             }
 
             slot->plugin->idle();
-            unsigned latency = slot->plugin->latency();
-            if (latency != slot->mix.latency()) {
+            if (checkLatency && slot->plugin->latency() != slot->mix.latency()) {
                 stop();
                 return configure(@{@"rate":@(rate), @"revision":@(revision), @"effects":configuration,
                                    @"automatic":@(automatic), @"globalBypass":@(int(bypassMode.load()))});

@@ -53,7 +53,14 @@ final class SystemTap {
         guard aggregate != 0, let frames = Devices.read(aggregate, kAudioDevicePropertyBufferFrameSize, UInt32(0)),
               frames > 0 else { throw AudioFailure(message: "Cannot read the capture buffer.") }
         buffer = frames
-        try AudioFailure.check(bridgeAttach(bridge, aggregate, &callback), "Cannot connect capture")
+        let status = bridgeAttach(bridge, aggregate, &callback)
+        // Attaching presents the system prompt. Checking earlier can cache an undecided result.
+        if CaptureAccess.current() == .denied {
+            stop()
+            throw CaptureAccess.denied
+        }
+
+        try AudioFailure.check(status, "Cannot connect capture")
     }
 
     func start() throws {

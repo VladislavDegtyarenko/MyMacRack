@@ -5,6 +5,7 @@ struct VolumePosition {
     private let requested: Double
     private let settleUntil: TimeInterval
     private var confirmed: Float?
+    var confirmationTime: TimeInterval? { confirmed == nil ? settleUntil : nil }
 
     init(_ value: Double, now: TimeInterval) {
         requested = value

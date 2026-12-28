@@ -80,9 +80,15 @@ struct AU : Processor {
         factory = nil;
     }
 
+    static void changed(void *, AudioUnit, AudioUnitPropertyID key, AudioUnitScope, AudioUnitElement) {
+        notifyHelper(key == kAudioUnitProperty_Latency ? LATENCY_CHANGED : SETTINGS_CHANGED);
+    }
+
     ~AU() override {
         releaseEditor();
         if (unit) {
+            AudioUnitRemovePropertyListenerWithUserData(unit, kAudioUnitProperty_Latency, changed, this);
+            AudioUnitRemovePropertyListenerWithUserData(unit, kAudioUnitProperty_PresentPreset, changed, this);
             AudioUnitUninitialize(unit);
             AudioComponentInstanceDispose(unit);
         }
@@ -117,6 +123,8 @@ struct AU : Processor {
             return false;
         }
 
+        AudioUnitAddPropertyListener(unit, kAudioUnitProperty_Latency, changed, this);
+        AudioUnitAddPropertyListener(unit, kAudioUnitProperty_PresentPreset, changed, this);
         AudioComponentGetDescription(component, &description);
         UInt32 maxFrames = MAX_FRAMES;
         AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0,
