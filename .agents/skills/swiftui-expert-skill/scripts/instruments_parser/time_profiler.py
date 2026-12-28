@@ -81,6 +81,8 @@ def analyze(
                 "thread_name": thread["name"],
                 "is_main": thread["is_main"],
                 "process": process_name,
+                "pid": (thread.get("process") or {}).get("pid"),
+                "tid": thread.get("tid"),
                 "leaf_symbol": leaf,
                 "frames": frames[:5],
             })

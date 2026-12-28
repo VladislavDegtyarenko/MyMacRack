@@ -107,6 +107,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    if args.stop_file and os.path.lexists(args.stop_file):
+        print(f"error: stop file already exists: {args.stop_file}. Choose a fresh path.",
+              file=sys.stderr)
+        return 2
+
     output = args.output or Path.cwd() / _default_trace_name(args.template)
     if output.exists():
         print(f"error: output already exists: {output}", file=sys.stderr)

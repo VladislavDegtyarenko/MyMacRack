@@ -62,15 +62,18 @@ recording to end cleanly:
 
 ```bash
 # Start recording (background)
+session=$(mktemp -d) || exit 1
 python3 "${SKILL_DIR}/scripts/record_trace.py" \
-  --attach Helm --stop-file /tmp/stop-trace \
+  --attach Helm --stop-file "$session/stop" \
   --output ~/Desktop/session.trace
 
 # ...user does their thing...
 
-# Stop cleanly (from another shell or tool call)
-touch /tmp/stop-trace
+# In another shell, substitute the actual path printed by the recorder.
+touch "$session/stop"
 ```
+
+Use a fresh directory per recording. An existing stop file prevents recording. After finalisation remove the stop file and its empty directory.
 
 The script polls every 0.5s for the stop-file, sends SIGINT to xctrace
 when it appears, and waits up to 60s for the trace to finalise.
@@ -152,7 +155,7 @@ path straight into `analyze_trace.py`:
 
 ```bash
 TRACE=$(python3 "${SKILL_DIR}/scripts/record_trace.py" \
-    --attach Helm --stop-file /tmp/stop-trace --output ~/Desktop/session.trace \
+    --attach Helm --time-limit 30s --output ~/Desktop/session.trace \
     2>&1 | awk '/trace written:/ {print $NF}')
 python3 "${SKILL_DIR}/scripts/analyze_trace.py" --trace "$TRACE" --json-only
 ```

@@ -28,12 +28,15 @@ def build(lanes: dict[str, dict], top_hitches: int = 5, top_symbols: int = 5) ->
 
     if hangs and hangs.get("available"):
         for h in hangs.get("_events", []):
+            thread = h.get("thread") or {}
+            process = thread.get("process") or {}
             correlations.append(
                 _correlate_event(
                     trigger_lane="hangs",
                     start_ns=h["start_ns"],
                     end_ns=h["end_ns"],
-                    extra={"hang_type": h["hang_type"]},
+                    extra={"hang_type": h["hang_type"], "process": process.get("name"),
+                           "pid": process.get("pid"), "tid": thread.get("tid")},
                     tp_index=tp_index,
                     sui_events=sui_events,
                     top_symbols=top_symbols,
@@ -49,6 +52,8 @@ def build(lanes: dict[str, dict], top_hitches: int = 5, top_symbols: int = 5) ->
                     start_ns=hi["start_ns"],
                     end_ns=hi["end_ns"],
                     extra={
+                        "process": hi.get("process"),
+                        "pid": hi.get("pid"),
                         "frame_duration_ms": hi["frame_duration_ms"],
                         "hitch_duration_ms": hi["hitch_duration_ms"],
                     },
@@ -95,7 +100,7 @@ def _correlate_event(
 
     if tp_index is not None:
         tp = _time_profile_hot_symbols(
-            tp_index, start_ns, end_ns, top_symbols
+            tp_index, start_ns, end_ns, top_symbols, extra
         )
         duration_ns = end_ns - start_ns
         # Sample rate is 1ms/sample on standard Time Profiler. If the window
@@ -118,7 +123,7 @@ def _correlate_event(
 
 
 def _time_profile_hot_symbols(
-    tp_index: dict, start_ns: int, end_ns: int, top_n: int
+    tp_index: dict, start_ns: int, end_ns: int, top_n: int, trigger: dict
 ) -> dict:
     """Return main-thread hot symbols in the given window.
 
@@ -133,10 +138,16 @@ def _time_profile_hot_symbols(
     lo = bisect_left(times, start_ns)
     hi = bisect_right(times, end_ns)
     window = samples[lo:hi]
+    if trigger.get("pid") is not None:
+        window = [s for s in window if s.get("pid") == trigger["pid"]]
+    elif trigger.get("process"):
+        window = [s for s in window if s.get("process") == trigger["process"]]
     if not window:
         return {"samples_total": 0, "samples_main": 0, "hot_symbols": []}
 
     main_samples = [s for s in window if s["is_main"]]
+    if trigger.get("tid") is not None:
+        main_samples = [s for s in main_samples if s.get("tid") == trigger["tid"]]
     weight_by_symbol: dict[str, int] = defaultdict(int)
     count_by_symbol: dict[str, int] = defaultdict(int)
     for s in main_samples:
